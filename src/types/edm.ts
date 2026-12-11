@@ -1,0 +1,161 @@
+export type NavTabId =
+  | 'genres'
+  | 'instruments'
+  | 'lab'
+  | 'analyzer'
+  | 'prompts';
+
+export type GenreId =
+  | 'cold-epic'
+  | 'sunny-anthemic'
+  | 'emotional-future'
+  | 'tropical-sun'
+  | 'anime-sprint';
+
+export type InstrumentId =
+  | 'reverb-piano'
+  | 'acoustic-guitar'
+  | 'supersaw-synth'
+  | 'pluck-synth'
+  | 'kick-sub'
+  | 'orchestral-strings'
+  | 'riser-snare';
+
+export type SectionTag = 'Intro 前奏' | 'Build-up 蓄力' | 'Drop 高潮' | 'Breakdown 间奏';
+
+export interface GenreTheme {
+  id: GenreId;
+  name: string;
+  englishName: string;
+  emotionLabel: string;
+  colorName: string;
+  accentHex: string;
+  accentRgb: string;
+  accentSoft: string;
+  accentGlow: string;
+  tagline: string;
+  plainTags: string[];
+  references: { artist: string; tracks: string }[];
+  bpmRange: string;
+  demoBpm: number;
+  scaleColor: string;
+  keySignature: string;
+  soundRecipe: string;
+  promptKeywords: string;
+}
+
+export interface SongExample {
+  artist: string;
+  track: string;
+  moment: string;
+}
+
+export interface InstrumentCardData {
+  id: InstrumentId;
+  name: string;
+  englishName: string;
+  persona: string;
+  shortDesc: string;
+  sections: SectionTag[];
+  roleAnalysis: string;
+  listeningTip: string;
+  examples: SongExample[];
+  accentColor: string;
+  promptKeyword: string;
+}
+
+export type LabSwitchId = 'kick' | 'supersaw' | 'sidechain' | 'snareRoll' | 'riser';
+
+export interface LabSwitchesState {
+  kick: boolean;
+  supersaw: boolean;
+  sidechain: boolean;
+  snareRoll: boolean;
+  riser: boolean;
+}
+
+export type ClimaxStageId = 'intro' | 'buildup' | 'pause' | 'drop';
+
+export interface ClimaxStageDef {
+  id: ClimaxStageId;
+  label: string;
+  englishLabel: string;
+  startSec: number;
+  endSec: number;
+  color: string;
+  description: string;
+  energyLevel: string;
+}
+
+export type AudioSourceKind =
+  | 'idle'
+  | 'genre'
+  | 'instrument'
+  | 'lab-switches'
+  | 'lab-climax'
+  | 'analyzer';
+
+export interface PlaybackState {
+  isPlaying: boolean;
+  sourceKind: AudioSourceKind;
+  sourceId: string | null;
+  title: string;
+  subtitle: string;
+  bpm: number | null;
+  progress: number; // 0..1
+  currentTimeSec: number;
+  durationSec: number;
+  meterLevel: number; // 0..1
+  meterBands: number[]; // 8 visual bars 0..1
+  masterVolume: number; // 0..1
+  canTogglePause: boolean;
+}
+
+export type SongSegmentType = 'intro-breakdown' | 'buildup' | 'drop';
+
+export interface SongSegment {
+  id: string;
+  type: SongSegmentType;
+  label: string;
+  startSec: number;
+  endSec: number;
+  avgEnergy: number;
+}
+
+export interface SongAnalysisReport {
+  fileName: string;
+  fileSizeBytes: number;
+  durationSec: number;
+  sampleRate: number;
+  channels: number;
+  bpm: number;
+  bpmCategory: '慢速史诗型（<110）' | '中速律动型（110–119）' | '黄金燃感型（120–132）' | '疾速冲刺型（>135）' | '高能加速型（133–135）';
+  bpmCategoryNote: string;
+  peaks: number[]; // normalized 0..1 for waveform display (~320 bins)
+  rmsCurve: number[]; // normalized 0..1 energy curve aligned with peaks
+  segments: SongSegment[];
+  dropCount: number;
+  frequencyBands: {
+    low: number; // percentage 0..100
+    mid: number;
+    high: number;
+  };
+  explosivenessScore: number; // 0..100
+  explosivenessLabel: string;
+  dynamicContrastDb: number;
+  pumpScore: number; // 0..100
+  pumpLabel: string;
+  matchedGenreIds: GenreId[];
+  matchedGenreNames: string[];
+  diagnosisSummary: string;
+  diagnosisBullets: string[];
+  sunoPromptDraft: string;
+}
+
+export interface GeminiDeepAnalysis {
+  keyAndMode: string;
+  detectedInstruments: string[];
+  structureTimeline: string[];
+  productionNotes: string;
+  sunoReplicationPrompt: string;
+}

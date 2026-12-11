@@ -1,0 +1,200 @@
+@import "tailwindcss";
+
+:root {
+  --surface: #0F1115;
+  --surface-container: #171A21;
+  --surface-high: #20242E;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --text-primary: #E8ECF2;
+  --text-secondary: #9AA3B2;
+  --icon-muted: #7C8596;
+
+  /* Unified Primary Accent: Mint Green */
+  --accent: #10B981;
+  --accent-hover: #34D399;
+  --accent-rgb: 16, 185, 129;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-glow: rgba(16, 185, 129, 0.34);
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--surface);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth interaction transitions */
+.theme-transition {
+  transition:
+    color 200ms var(--ease-standard),
+    background-color 200ms var(--ease-standard),
+    border-color 200ms var(--ease-standard),
+    box-shadow 200ms var(--ease-standard),
+    transform 180ms var(--ease-standard),
+    opacity 180ms var(--ease-standard);
+}
+
+/* Studio surface cards */
+.studio-card {
+  background-color: var(--surface-container);
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+}
+
+.studio-card-high {
+  background-color: var(--surface-high);
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+}
+
+/* Unified Button Grammar: consistent calm dark default, green highlight on hover, solid green when active/playing */
+.btn-studio {
+  background-color: #20242E;
+  color: #E8ECF2;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition:
+    color 180ms var(--ease-standard),
+    background-color 180ms var(--ease-standard),
+    border-color 180ms var(--ease-standard),
+    transform 160ms var(--ease-standard);
+}
+
+.btn-studio svg {
+  color: #9AA3B2;
+  transition: color 180ms var(--ease-standard);
+}
+
+.btn-studio:hover:not(:disabled) {
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #34D399;
+}
+
+.btn-studio:hover:not(:disabled) svg {
+  color: #34D399;
+}
+
+.btn-studio:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-studio:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-studio-active {
+  background-color: #10B981;
+  color: #0F1115;
+  border: 1px solid #10B981;
+  font-weight: 600;
+  transition:
+    color 180ms var(--ease-standard),
+    background-color 180ms var(--ease-standard),
+    border-color 180ms var(--ease-standard),
+    transform 160ms var(--ease-standard);
+}
+
+.btn-studio-active svg {
+  color: #0F1115;
+}
+
+.btn-studio-active:hover:not(:disabled) {
+  background-color: #34D399;
+  border-color: #34D399;
+  color: #0F1115;
+}
+
+.btn-studio-active:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Custom sleek range slider for audio controls */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.12);
+  height: 4px;
+  border-radius: 9999px;
+  outline: none;
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #10B981;
+  cursor: pointer;
+  border: 2px solid #0F1115;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+  transition: transform 150ms var(--ease-standard), background-color 150ms var(--ease-standard);
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  background: #34D399;
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #10B981;
+  cursor: pointer;
+  border: 2px solid #0F1115;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+}
+
+/* Subtle scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@keyframes pulseRing {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+.playing-pulse {
+  animation: pulseRing 1.8s infinite;
+}
