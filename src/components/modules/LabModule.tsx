@@ -279,8 +279,8 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
 
         {/* Interactive 4-Stage Waveform Container */}
         <div className="rounded-2xl bg-[#0F1115] border border-white/[0.06] p-4 sm:p-5 space-y-3">
-          {/* Top Clickable Stage Header Blocks */}
-          <div className="grid gap-1.5" style={{ gridTemplateColumns: '3.8fr 3.4fr 1.7fr 7.1fr' }}>
+          {/* Top Clickable Stage Header Blocks: 2x2 grid on mobile (zero truncation), proportional on sm+ */}
+          <div className="grid grid-cols-2 sm:grid-cols-[3.8fr_3.4fr_1.7fr_7.1fr] gap-2 sm:gap-1.5">
             {CLIMAX_STAGES.map((stage) => {
               const isStageLooping = activeClimaxMode === stage.id;
               const isHeadInside = currentPlayingStage === stage.id;
@@ -293,7 +293,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
                     setFocusedStage(stage.id);
                     void playClimaxBreakdown(stage.id);
                   }}
-                  className="px-2.5 py-2 rounded-xl text-left theme-transition cursor-pointer border truncate hover:border-[#10B981]/50"
+                  className="px-3 sm:px-2.5 py-2 rounded-xl text-left theme-transition cursor-pointer border min-w-0 hover:border-[#10B981]/50"
                   style={{
                     backgroundColor: highlighted ? 'rgba(16, 185, 129, 0.14)' : '#171A21',
                     borderColor: highlighted
@@ -304,7 +304,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span
-                      className={`text-[11px] sm:text-[12px] font-semibold truncate ${
+                      className={`text-[12px] font-semibold truncate ${
                         highlighted ? 'text-[#34D399]' : 'text-[#E8ECF2]'
                       }`}
                     >
@@ -314,7 +314,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
                       <Repeat className="w-3 h-3 shrink-0 text-[#34D399]" />
                     )}
                   </div>
-                  <div className="text-[10px] text-[#9AA3B2] tabular-nums mt-0.5 truncate">
+                  <div className="text-[11px] sm:text-[10px] text-[#9AA3B2] tabular-nums mt-0.5 truncate">
                     {stage.id === 'pause' ? '7.5–8s' : `${stage.startSec}s–${stage.endSec}s`}
                   </div>
                 </button>

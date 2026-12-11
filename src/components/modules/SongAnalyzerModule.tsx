@@ -486,8 +486,8 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               ))}
             </div>
 
-            {/* Clickable Proportional Section Strip Above Waveform */}
-            <div className="flex w-full gap-1 overflow-hidden">
+            {/* Clickable Proportional Section Strip Above Waveform (Desktop/Tablet; mobile uses clean wrap chips below) */}
+            <div className="hidden sm:flex w-full gap-1 overflow-hidden">
               {report.segments.map((seg) => {
                 const widthPct =
                   ((seg.endSec - seg.startSec) / Math.max(0.1, report.durationSec)) * 100;
