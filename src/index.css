@@ -126,6 +126,32 @@ body {
   transform: scale(0.97);
 }
 
+.btn-studio-danger {
+  background-color: #DC2626;
+  color: #FFFFFF;
+  border: 1px solid #DC2626;
+  font-weight: 500;
+  transition:
+    color 180ms var(--ease-standard),
+    background-color 180ms var(--ease-standard),
+    border-color 180ms var(--ease-standard),
+    transform 160ms var(--ease-standard);
+}
+
+.btn-studio-danger svg {
+  color: #FFFFFF;
+}
+
+.btn-studio-danger:hover:not(:disabled) {
+  background-color: #EF4444;
+  border-color: #EF4444;
+  color: #FFFFFF;
+}
+
+.btn-studio-danger:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
 /* Custom sleek range slider for audio controls */
 input[type="range"].studio-slider {
   -webkit-appearance: none;

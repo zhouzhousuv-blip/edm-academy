@@ -36,8 +36,8 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     id: 'analyzer',
-    label: '上传歌曲分析仪',
-    shortDesc: '本地波形与 BPM 拆解',
+    label: '歌曲智能分析仪',
+    shortDesc: '上传 / 链接 / 边放边录',
     icon: AudioWaveform,
   },
   {

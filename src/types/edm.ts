@@ -157,8 +157,49 @@ export interface SongAnalysisReport {
 
 export interface GeminiDeepAnalysis {
   keyAndMode: string;
+  vocalSummary?: string;
   detectedInstruments: string[];
   structureTimeline: string[];
   productionNotes: string;
   sunoReplicationPrompt: string;
+}
+
+export interface YoutubeSegmentItem {
+  startSec: number;
+  endSec: number;
+  type: SongSegmentType;
+  label: string;
+  energy: number; // 10..100
+  tip: string;
+}
+
+export interface YoutubeStudyMoment {
+  timeRange: string;
+  startSec: number;
+  title: string;
+  detail: string;
+}
+
+export interface GeminiYoutubeAnalysis extends GeminiDeepAnalysis {
+  youtubeUrl: string;
+  videoId: string;
+  trackGuess: string;
+  durationSec: number;
+  bpmNumber: number;
+  bpmCategory: string;
+  estimatedBpm: string;
+  frequencyBands: {
+    low: number;
+    mid: number;
+    high: number;
+  };
+  explosivenessScore: number;
+  explosivenessReason: string;
+  pumpScore: number;
+  pumpReason: string;
+  matchedGenreNames: string[];
+  academyInstrumentIds: InstrumentId[];
+  segments: YoutubeSegmentItem[];
+  studyMoments: YoutubeStudyMoment[];
+  sunoStructureTags: string;
 }
