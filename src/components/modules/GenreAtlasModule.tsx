@@ -28,8 +28,7 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
           高燃旋律电音流派图谱
         </h1>
         <p className="text-[14px] text-[#9AA3B2] mt-2 max-w-2xl leading-relaxed">
-          不止于 Alan Walker 与 Avicii！不用背乐理名词，直接点击「试听 4 小节 Demo」，
-          用耳朵秒懂 5 种高燃纯电音的速度、调式情绪与经典听感差异。
+          直接点击「试听 4 小节 Demo」，用耳朵秒懂 5 种高燃纯电音的速度、调式情绪与经典听感差异。
         </p>
       </div>
 
@@ -107,23 +106,23 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
                   ))}
                 </div>
 
-                {/* Specs Row: BPM, Scale, References */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                {/* Specs Row: 2-col side-by-side on mobile (BPM + Scale), Reference full width; 3-col on sm+ */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 pt-1">
                   <div className="p-3 rounded-xl bg-[#0F1115]/70 border border-white/[0.05]">
                     <div className="text-[11px] text-[#9AA3B2]">BPM 速度区间</div>
-                    <div className="text-[14px] font-semibold text-[#E8ECF2] mt-1 tabular-nums">
+                    <div className="text-[13px] sm:text-[14px] font-semibold text-[#E8ECF2] mt-1 tabular-nums">
                       {genre.bpmRange}
                     </div>
                   </div>
 
                   <div className="p-3 rounded-xl bg-[#0F1115]/70 border border-white/[0.05]">
                     <div className="text-[11px] text-[#9AA3B2]">调式情绪色彩</div>
-                    <div className="text-[13px] font-medium text-[#E8ECF2] mt-1">
+                    <div className="text-[12px] sm:text-[13px] font-medium text-[#E8ECF2] mt-1 leading-snug">
                       {genre.scaleColor}
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-[#0F1115]/70 border border-white/[0.05]">
+                  <div className="col-span-2 sm:col-span-1 p-3 rounded-xl bg-[#0F1115]/70 border border-white/[0.05]">
                     <div className="text-[11px] text-[#9AA3B2]">代表艺人 / 曲目参考</div>
                     <div className="text-[12px] text-[#E8ECF2] mt-1 space-y-0.5 leading-snug">
                       {genre.references.map((ref) => (

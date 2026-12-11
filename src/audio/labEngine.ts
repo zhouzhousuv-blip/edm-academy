@@ -79,8 +79,8 @@ function disposeNodes(nodes: Array<{ dispose?: () => void; stop?: () => void }>)
 // Mutable live switches state for real-time toggling without restarting audio
 let liveSwitches: LabSwitchesState = {
   kick: true,
-  supersaw: true,
-  sidechain: true,
+  supersaw: false,
+  sidechain: false,
   snareRoll: false,
   riser: false,
 };

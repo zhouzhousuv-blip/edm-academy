@@ -61,8 +61,8 @@ const STAGE_BAR_COLORS: Record<ClimaxStageId, string> = {
 export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
   const [switches, setSwitches] = useState<LabSwitchesState>({
     kick: true,
-    supersaw: true,
-    sidechain: true,
+    supersaw: false,
+    sidechain: false,
     snareRoll: false,
     riser: false,
   });
@@ -157,12 +157,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
       <div className="studio-card p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#20242E] text-[#9AA3B2]">
-                互动工具 1
-              </span>
-              <h2 className="text-xl font-bold text-[#E8ECF2]">五大电音术语实时开关</h2>
-            </div>
+            <h2 className="text-xl font-bold text-[#E8ECF2]">五大电音术语实时开关</h2>
             <p className="text-[13px] text-[#9AA3B2] mt-1">
               先启动 128 BPM 循环节拍，再任意开关下方 5 个轨道（试试把「侧链呼吸感」反复关掉再打开）。
             </p>
@@ -189,8 +184,8 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
           </button>
         </div>
 
-        {/* 5 Multi-Select Cards with Checkbox Circle */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        {/* 5 Multi-Select Cards with Checkbox Circle: 2-col grid on mobile, 5-col on lg */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           {TERM_SWITCHES.map((item) => {
             const isOn = switches[item.id];
             return (
@@ -200,7 +195,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
                 role="checkbox"
                 aria-checked={isOn}
                 onClick={() => handleToggleSwitch(item.id)}
-                className="group text-left p-4 rounded-2xl border theme-transition cursor-pointer flex flex-col justify-between gap-3.5 hover:border-[#10B981]/50 active:scale-[0.98]"
+                className="group text-left p-3.5 sm:p-4 rounded-2xl border theme-transition cursor-pointer flex flex-col justify-between gap-3 hover:border-[#10B981]/50 active:scale-[0.98]"
                 style={{
                   backgroundColor: isOn ? '#1D222C' : '#13161D',
                   borderColor: isOn
@@ -209,11 +204,11 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
                 }}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-[15px] font-bold text-[#E8ECF2] leading-snug">
+                  <div className="min-w-0">
+                    <div className="text-[14px] sm:text-[15px] font-bold text-[#E8ECF2] leading-snug">
                       {item.label}
                     </div>
-                    <div className="text-[11px] text-[#9AA3B2] mt-0.5">
+                    <div className="text-[11px] text-[#9AA3B2] mt-0.5 truncate">
                       {item.english}
                     </div>
                   </div>
@@ -243,14 +238,9 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
       <div className="studio-card p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#20242E] text-[#9AA3B2]">
-                互动工具 2
-              </span>
-              <h2 className="text-xl font-bold text-[#E8ECF2]">
-                可视化高潮波形拆解（16 秒黄金公式）
-              </h2>
-            </div>
+            <h2 className="text-xl font-bold text-[#E8ECF2]">
+              可视化高潮波形拆解（16 秒黄金公式）
+            </h2>
             <p className="text-[13px] text-[#9AA3B2] mt-1">
               几乎所有高燃电音都藏着这四步曲线：点击「16 秒完整连播」顺着指针听完全程，或单点任意区块循环听细节。
             </p>
@@ -363,8 +353,8 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
           </div>
 
           {/* Stage Selector Pills + Timer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex flex-wrap gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 pt-1">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
               {CLIMAX_STAGES.map((stage) => {
                 const isLooping = activeClimaxMode === stage.id;
                 return (
@@ -375,12 +365,12 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
                       setFocusedStage(stage.id);
                       void playClimaxBreakdown(stage.id);
                     }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium cursor-pointer ${
+                    className={`inline-flex items-center justify-center sm:justify-start gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-[12px] font-medium cursor-pointer truncate ${
                       isLooping ? 'btn-studio-active' : 'btn-studio'
                     }`}
                   >
-                    <Repeat className="w-3 h-3" />
-                    <span>单听：{stage.label}</span>
+                    <Repeat className="w-3 h-3 shrink-0" />
+                    <span className="truncate">单听：{stage.label}</span>
                   </button>
                 );
               })}

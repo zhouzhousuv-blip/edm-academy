@@ -105,18 +105,18 @@ export const PromptBuilderModule: React.FC<PromptBuilderModuleProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Interactive Block Selectors */}
         <div className="xl:col-span-7 space-y-6">
-          {/* Block 1: Genre Templates */}
-          <div className="studio-card p-6 space-y-4">
+          {/* Block 1: Genre Templates (2-col side-by-side on mobile & desktop, 5th spans full cleanly) */}
+          <div className="studio-card p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[16px] font-bold text-[#E8ECF2]">
+              <h2 className="text-[15px] sm:text-[16px] font-bold text-[#E8ECF2]">
                 1. 选择流派模板（支持单选或 2 种自定义混搭）
               </h2>
-              <span className="text-[11px] text-[#9AA3B2] tabular-nums">
+              <span className="text-[11px] text-[#9AA3B2] tabular-nums shrink-0 whitespace-nowrap">
                 已选 {selectedGenres.length} / 2
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
               {GENRES.map((g) => {
                 const isSelected = selectedGenres.includes(g.id);
                 return (
@@ -126,7 +126,7 @@ export const PromptBuilderModule: React.FC<PromptBuilderModuleProps> = ({
                     role="checkbox"
                     aria-checked={isSelected}
                     onClick={() => toggleGenre(g.id)}
-                    className="group p-3.5 rounded-xl border text-left theme-transition cursor-pointer hover:border-[#10B981]/55"
+                    className="group p-3 sm:p-3.5 rounded-xl border text-left theme-transition cursor-pointer hover:border-[#10B981]/55"
                     style={{
                       backgroundColor: isSelected ? 'rgba(16, 185, 129, 0.14)' : '#12151C',
                       borderColor: isSelected ? '#10B981' : 'rgba(255, 255, 255, 0.07)',
@@ -134,7 +134,7 @@ export const PromptBuilderModule: React.FC<PromptBuilderModuleProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`text-[14px] font-semibold ${
+                        className={`text-[13px] sm:text-[14px] font-semibold truncate ${
                           isSelected ? 'text-[#34D399]' : 'text-[#E8ECF2]'
                         }`}
                       >
@@ -150,8 +150,8 @@ export const PromptBuilderModule: React.FC<PromptBuilderModuleProps> = ({
                         {isSelected && <Check className="w-3 h-3 text-white stroke-[2.5]" />}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[#9AA3B2] mt-1">
-                      {g.englishName} · {g.bpmRange}
+                    <div className="text-[11px] text-[#9AA3B2] mt-1 truncate">
+                      {g.bpmRange} · {g.englishName}
                     </div>
                   </button>
                 );
