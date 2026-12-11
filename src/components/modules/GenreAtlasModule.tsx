@@ -36,10 +36,10 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
       {/* 5 Genre Cards Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         {GENRES.map((genre, index) => {
-          const isThisPlaying =
-            playback.isPlaying &&
-            playback.sourceKind === 'genre' &&
-            playback.sourceId === genre.id;
+          const isThisSession =
+            playback.sourceKind === 'genre' && playback.sourceId === genre.id;
+          const isThisPlaying = playback.isPlaying && isThisSession;
+          const isThisPaused = playback.isPaused && isThisSession;
 
           return (
             <article
@@ -50,7 +50,9 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
               style={{
                 borderColor: isThisPlaying
                   ? 'rgba(16, 185, 129, 0.55)'
-                  : 'rgba(255, 255, 255, 0.06)',
+                  : isThisPaused
+                    ? 'rgba(16, 185, 129, 0.3)'
+                    : 'rgba(255, 255, 255, 0.06)',
                 backgroundColor: isThisPlaying ? '#1A1F26' : '#171A21',
               }}
             >
@@ -82,12 +84,12 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
                     {isThisPlaying ? (
                       <>
                         <Pause className="w-3.5 h-3.5 fill-current" />
-                        <span>正在循环 · 停止</span>
+                        <span>暂停试听</span>
                       </>
                     ) : (
                       <>
                         <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>试听 4 小节 Demo</span>
+                        <span>{isThisPaused ? '继续试听' : '试听 4 小节 Demo'}</span>
                       </>
                     )}
                   </button>

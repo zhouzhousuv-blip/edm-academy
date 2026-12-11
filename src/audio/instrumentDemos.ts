@@ -20,12 +20,17 @@ function disposeNodes(nodes: Array<{ dispose?: () => void; stop?: () => void }>)
 
 export async function playInstrumentDemo(
   instrumentId: InstrumentId,
-  withDrums: boolean
+  withDrums: boolean,
+  forceRestart = false
 ): Promise<void> {
   const sessionKey = `${instrumentId}:${withDrums ? 'drums' : 'solo'}`;
   const current = audioEngine.getState();
-  if (current.isPlaying && current.sourceKind === 'instrument' && current.sourceId === sessionKey) {
-    audioEngine.stopAll(false);
+  if (!forceRestart && current.sourceKind === 'instrument' && current.sourceId === sessionKey) {
+    if (current.isPlaying) {
+      audioEngine.pauseCurrentToneSession();
+    } else if (current.isPaused) {
+      await audioEngine.resumeCurrentToneSession();
+    }
     return;
   }
 
@@ -335,16 +340,21 @@ export async function playInstrumentDemo(
     disposables.push(snarePart);
   }
 
-  // Auto-stop after demo finishes
+  // Finish cleanly into paused/replayable state (keeping green waveform & icon)
   const stopEventId = transport.scheduleOnce(() => {
     Tone.getDraw().schedule(() => {
-      if (audioEngine.getState().sourceId === sessionKey) {
-        audioEngine.stopAll(false);
+      if (audioEngine.getState().sourceId === sessionKey && audioEngine.getState().isPlaying) {
+        audioEngine.finishOneShot();
       }
     }, Tone.now());
   }, durationSec + 0.15);
 
   transport.start('+0.05');
+
+  const usedInstruments: InstrumentId[] =
+    withDrums && instrumentId !== 'kick-sub'
+      ? [instrumentId, 'kick-sub']
+      : [instrumentId];
 
   audioEngine.registerSession({
     sourceKind: 'instrument',
@@ -354,7 +364,9 @@ export async function playInstrumentDemo(
     bpm,
     durationSec,
     loop: false,
-    canTogglePause: false,
+    instruments: usedInstruments,
+    canTogglePause: true,
+    onReplay: () => playInstrumentDemo(instrumentId, withDrums, true),
     onStop: () => {
       try {
         transport.clear(stopEventId);

@@ -113,7 +113,20 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
     setIsAnalyzing(true);
     try {
       const { buffer, report: result } = await analyzeAudioFile(fileToAnalyze);
-      audioEngine.setAnalyzedSongBuffer(buffer, result.fileName, result.bpm);
+      const inferred: Array<'kick-sub' | 'supersaw-synth' | 'reverb-piano' | 'pluck-synth'> = [];
+      if (result.frequencyBands.low >= 28) inferred.push('kick-sub');
+      if (result.matchedGenreIds.includes('tropical-sun')) {
+        inferred.push('pluck-synth');
+      } else {
+        inferred.push('supersaw-synth');
+      }
+      if (result.frequencyBands.mid >= 32) inferred.push('reverb-piano');
+      audioEngine.setAnalyzedSongBuffer(
+        buffer,
+        result.fileName,
+        result.bpm,
+        inferred.length > 0 ? inferred : ['kick-sub', 'supersaw-synth']
+      );
       setReport(result);
     } catch (err) {
       const msg =

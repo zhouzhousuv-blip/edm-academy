@@ -2,13 +2,15 @@ import React, { useMemo } from 'react';
 import { Pause, Play } from 'lucide-react';
 import { audioEngine } from '../../audio/audioEngine';
 import { formatTime } from '../../audio/songAnalyzer';
+import { INSTRUMENT_MAP } from '../../data/instruments';
 import { PlaybackState } from '../../types/edm';
+import { InstrumentMiniIcon } from '../instruments/InstrumentMiniIcons';
 
 interface StickyAudioBarProps {
   playback: PlaybackState;
 }
 
-// Gentle resting wave contour when idle (28 bars)
+// Resting gray wave contour: ONLY shown once on initial load before the first playback!
 const IDLE_WAVE_SHAPE = [
   0.16, 0.22, 0.18, 0.26, 0.2, 0.3, 0.24, 0.34, 0.28, 0.22,
   0.32, 0.26, 0.36, 0.3, 0.24, 0.34, 0.28, 0.22, 0.3, 0.24,
@@ -18,6 +20,7 @@ const IDLE_WAVE_SHAPE = [
 export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
   const {
     isPlaying,
+    isPaused,
     sourceKind,
     title,
     subtitle,
@@ -27,6 +30,7 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
     durationSec,
     meterBands,
     songMiniPeaks,
+    activeInstruments,
     canTogglePause,
   } = playback;
 
@@ -56,8 +60,9 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
     void audioEngine.playAnalyzedSong(ratio * durationSec, bpm);
   };
 
+  const hasSession = sourceKind !== 'idle';
   const isAnalyzerMode = sourceKind === 'analyzer' && Boolean(songMiniPeaks?.length);
-  const isClimaxMode = sourceKind === 'lab-climax' && isPlaying;
+  const isClimaxMode = sourceKind === 'lab-climax';
 
   return (
     <div
@@ -82,7 +87,7 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
             type="button"
             onClick={() => audioEngine.togglePlayPause()}
             disabled={!isPlaying && !canTogglePause}
-            title={isPlaying ? '暂停 / 停止播放' : '继续播放'}
+            title={isPlaying ? '暂停播放（保留进度）' : '继续播放'}
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
               isPlaying ? 'btn-studio-active' : 'btn-studio'
             }`}
@@ -104,6 +109,11 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
                   {bpm} BPM
                 </span>
               )}
+              {isPaused && hasSession && (
+                <span className="hidden sm:inline-flex text-[10px] px-2 py-0.5 rounded-full bg-[#20242E] text-[#9AA3B2] shrink-0">
+                  已暂停
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 text-[11px] text-[#9AA3B2] mt-0.5">
               <span className="truncate">{subtitle}</span>
@@ -116,8 +126,36 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
           </div>
         </div>
 
-        {/* Right: Context-Aware Smart Mini Waveform Visualizer */}
-        <div className="shrink-0">
+        {/* Right: Active Instrument Mini Vector Icons + Smart Mini Waveform */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Active Instruments Mini Icons Strip (Left of Waveform) */}
+          {hasSession && activeInstruments.length > 0 && (
+            <div
+              className="hidden sm:flex items-center gap-1"
+              aria-label="当前演奏乐器"
+            >
+              {activeInstruments.map((instId) => {
+                const instInfo = INSTRUMENT_MAP[instId];
+                return (
+                  <div
+                    key={instId}
+                    className="relative group w-8 h-8 rounded-lg bg-[#11141B] border border-white/[0.06] flex items-center justify-center theme-transition hover:border-[#10B981]/45"
+                  >
+                    <InstrumentMiniIcon id={instId} className="w-[18px] h-[18px]" />
+                    {/* Upward Tooltip showing Instrument Chinese Name */}
+                    <span
+                      role="tooltip"
+                      className="pointer-events-none opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150 absolute bottom-full mb-2 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-lg bg-[#13161D] border border-white/[0.12] text-[11px] text-[#E8ECF2] whitespace-nowrap shadow-xl z-50"
+                    >
+                      {instInfo?.name || instId}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Context-Aware Smart Mini Waveform Visualizer */}
           {isAnalyzerMode && songMiniPeaks ? (
             /* Mode 1: Uploaded Song Real Mini Waveform (Click to Seek!) */
             <div
@@ -128,7 +166,7 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
               aria-valuemax={Math.round(durationSec)}
               aria-valuenow={Math.round(currentTimeSec)}
               title="点击迷你波形任意位置跳转播放"
-              className="relative w-32 sm:w-52 md:w-72 h-10 px-2.5 py-1.5 rounded-xl bg-[#11141B] border border-white/[0.06] hover:border-[#10B981]/45 theme-transition flex items-center gap-[2px] cursor-pointer overflow-hidden"
+              className="relative w-32 sm:w-48 md:w-64 h-10 px-2.5 py-1.5 rounded-xl bg-[#11141B] border border-[#10B981]/30 hover:border-[#10B981]/60 theme-transition flex items-center gap-[2px] cursor-pointer overflow-hidden"
             >
               {songMiniPeaks.map((peak, idx) => {
                 const ratio = idx / songMiniPeaks.length;
@@ -153,10 +191,10 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
               />
             </div>
           ) : isClimaxMode ? (
-            /* Mode 2: 16s 4-Stage Climax Mini Waveform with Live Playhead */
+            /* Mode 2: 16s 4-Stage Climax Mini Waveform (Stays green & frozen on pause!) */
             <div
               aria-label="16 秒高潮结构迷你波形"
-              className="relative w-32 sm:w-52 md:w-72 h-10 px-2.5 py-1.5 rounded-xl bg-[#11141B] border border-[#10B981]/30 flex items-end gap-[2px] overflow-hidden"
+              className="relative w-32 sm:w-48 md:w-64 h-10 px-2.5 py-1.5 rounded-xl bg-[#11141B] border border-[#10B981]/30 flex items-end gap-[2px] overflow-hidden"
             >
               {climaxMiniBars.map((bar, idx) => {
                 const passed = bar.sec <= currentTimeSec;
@@ -167,7 +205,7 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
                     style={{
                       height: `${bar.height}%`,
                       backgroundColor: bar.color,
-                      opacity: passed ? 0.95 : 0.35,
+                      opacity: passed ? (isPlaying ? 0.95 : 0.78) : 0.32,
                     }}
                   />
                 );
@@ -179,15 +217,21 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
               />
             </div>
           ) : (
-            /* Mode 3: Real-Time 28-Band Centered Studio FFT Waveform (Demo / Instrument / Lab / Idle) */
+            /* Mode 3: 28-Band Centered Studio FFT Waveform (Gray ONLY on initial idle; stays green & frozen on pause!) */
             <div
-              aria-label={isPlaying ? '实时音频频谱波形' : '待机波形'}
-              className={`w-32 sm:w-52 md:w-72 h-10 px-2.5 py-1.5 rounded-xl bg-[#11141B] border flex items-center gap-[2px] overflow-hidden theme-transition ${
-                isPlaying ? 'border-[#10B981]/30' : 'border-white/[0.06]'
+              aria-label={
+                isPlaying
+                  ? '实时音频频谱波形'
+                  : hasSession
+                    ? '已暂停的节拍波形'
+                    : '待机波形'
+              }
+              className={`w-32 sm:w-48 md:w-64 h-10 px-2.5 py-1.5 rounded-xl bg-[#11141B] border flex items-center gap-[2px] overflow-hidden theme-transition ${
+                hasSession ? 'border-[#10B981]/30' : 'border-white/[0.06]'
               }`}
             >
-              {(isPlaying ? meterBands : IDLE_WAVE_SHAPE).map((val, idx) => {
-                const pct = isPlaying
+              {(hasSession ? meterBands : IDLE_WAVE_SHAPE).map((val, idx) => {
+                const pct = hasSession
                   ? Math.max(14, Math.min(96, Math.round(val * 100)))
                   : Math.round(val * 100);
                 return (
@@ -196,12 +240,16 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
                     className="flex-1 rounded-full transition-[height,background-color] duration-75"
                     style={{
                       height: `${pct}%`,
-                      backgroundColor: isPlaying
+                      backgroundColor: hasSession
                         ? val > 0.65
                           ? '#34D399'
                           : '#10B981'
                         : 'rgba(148, 163, 184, 0.22)',
-                      opacity: isPlaying ? 0.6 + val * 0.4 : 0.75,
+                      opacity: !hasSession
+                        ? 0.75
+                        : isPlaying
+                          ? 0.62 + val * 0.38
+                          : 0.72,
                     }}
                   />
                 );

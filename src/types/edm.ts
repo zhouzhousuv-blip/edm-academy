@@ -97,6 +97,7 @@ export type AudioSourceKind =
 
 export interface PlaybackState {
   isPlaying: boolean;
+  isPaused: boolean;
   sourceKind: AudioSourceKind;
   sourceId: string | null;
   title: string;
@@ -108,6 +109,7 @@ export interface PlaybackState {
   meterLevel: number; // 0..1
   meterBands: number[]; // 28 visual FFT bars 0..1
   songMiniPeaks: number[] | null; // 36 peaks for uploaded song mini waveform
+  activeInstruments: InstrumentId[]; // Instruments currently heard in this track
   masterVolume: number; // 0..1
   canTogglePause: boolean;
 }

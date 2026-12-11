@@ -1,6 +1,22 @@
 import * as Tone from 'tone';
-import { ClimaxStageDef, ClimaxStageId, LabSwitchesState } from '../types/edm';
+import { ClimaxStageDef, ClimaxStageId, InstrumentId, LabSwitchesState } from '../types/edm';
 import { audioEngine } from './audioEngine';
+
+function getLabSwitchInstruments(s: LabSwitchesState): InstrumentId[] {
+  const list: InstrumentId[] = [];
+  if (s.kick) list.push('kick-sub');
+  if (s.supersaw) list.push('supersaw-synth');
+  if (s.snareRoll || s.riser) list.push('riser-snare');
+  if (list.length === 0) list.push('reverb-piano');
+  return list;
+}
+
+function getClimaxInstrumentsAt(sec: number): InstrumentId[] {
+  if (sec < 4) return ['reverb-piano'];
+  if (sec < 7.5) return ['reverb-piano', 'riser-snare'];
+  if (sec < 8) return [];
+  return ['kick-sub', 'supersaw-synth'];
+}
 
 export const CLIMAX_STAGES: ClimaxStageDef[] = [
   {
@@ -90,13 +106,20 @@ export function updateLabSwitchesLive(next: LabSwitchesState) {
   if (activeLabGainRefs.riserGain) {
     activeLabGainRefs.riserGain.gain.rampTo(next.riser ? 1 : 0, 0.06);
   }
+  if (audioEngine.getState().sourceKind === 'lab-switches') {
+    audioEngine.updateActiveInstruments(getLabSwitchInstruments(next));
+  }
 }
 
 export async function toggleLabSwitchesPlayback(initialState: LabSwitchesState): Promise<void> {
   liveSwitches = { ...initialState };
   const current = audioEngine.getState();
-  if (current.isPlaying && current.sourceKind === 'lab-switches') {
-    audioEngine.stopAll(false);
+  if (current.sourceKind === 'lab-switches') {
+    if (current.isPlaying) {
+      audioEngine.pauseCurrentToneSession();
+    } else if (current.isPaused) {
+      await audioEngine.resumeCurrentToneSession();
+    }
     return;
   }
 
@@ -243,10 +266,8 @@ export async function toggleLabSwitchesPlayback(initialState: LabSwitchesState):
     bpm,
     durationSec: loopDurationSec,
     loop: true,
+    instruments: getLabSwitchInstruments(liveSwitches),
     canTogglePause: true,
-    onPauseToggle: () => {
-      audioEngine.stopAll(false);
-    },
     onStop: () => {
       activeLabGainRefs = {};
       disposeNodes(disposables);
@@ -259,8 +280,12 @@ export async function toggleLabSwitchesPlayback(initialState: LabSwitchesState):
 export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise<void> {
   const sessionKey = `climax:${mode}`;
   const current = audioEngine.getState();
-  if (current.isPlaying && current.sourceKind === 'lab-climax' && current.sourceId === sessionKey) {
-    audioEngine.stopAll(false);
+  if (current.sourceKind === 'lab-climax' && current.sourceId === sessionKey) {
+    if (current.isPlaying) {
+      audioEngine.pauseCurrentToneSession();
+    } else if (current.isPaused) {
+      await audioEngine.resumeCurrentToneSession();
+    }
     return;
   }
 
@@ -520,6 +545,7 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
     durationSec: 16,
     loop: true,
     canTogglePause: true,
+    getDynamicInstruments: getClimaxInstrumentsAt,
     getTimeSec: () => {
       const s = transport.seconds;
       if (stageDef) {
@@ -528,9 +554,6 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
         return stageDef.startSec + (((s - stageDef.startSec) % span) + span) % span;
       }
       return ((s % 16) + 16) % 16;
-    },
-    onPauseToggle: () => {
-      audioEngine.stopAll(false);
     },
     onStop: () => {
       disposeNodes(disposables);

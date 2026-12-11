@@ -1,7 +1,15 @@
 import * as Tone from 'tone';
 import { GENRE_MAP } from '../data/genres';
-import { GenreId } from '../types/edm';
+import { GenreId, InstrumentId } from '../types/edm';
 import { audioEngine } from './audioEngine';
+
+const GENRE_INSTRUMENTS: Record<GenreId, InstrumentId[]> = {
+  'cold-epic': ['reverb-piano', 'supersaw-synth', 'kick-sub'],
+  'sunny-anthemic': ['reverb-piano', 'acoustic-guitar', 'supersaw-synth', 'kick-sub'],
+  'emotional-future': ['supersaw-synth', 'kick-sub', 'pluck-synth'],
+  'tropical-sun': ['pluck-synth', 'kick-sub'],
+  'anime-sprint': ['pluck-synth', 'supersaw-synth', 'kick-sub'],
+};
 
 function disposeNodes(nodes: Array<{ dispose?: () => void; stop?: () => void }>) {
   for (const node of nodes) {
@@ -20,8 +28,12 @@ function disposeNodes(nodes: Array<{ dispose?: () => void; stop?: () => void }>)
 
 export async function playGenreDemo(genreId: GenreId): Promise<void> {
   const current = audioEngine.getState();
-  if (current.isPlaying && current.sourceKind === 'genre' && current.sourceId === genreId) {
-    audioEngine.stopAll(false);
+  if (current.sourceKind === 'genre' && current.sourceId === genreId) {
+    if (current.isPlaying) {
+      audioEngine.pauseCurrentToneSession();
+    } else if (current.isPaused) {
+      await audioEngine.resumeCurrentToneSession();
+    }
     return;
   }
 
@@ -559,10 +571,8 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
     bpm,
     durationSec: loopDurationSec,
     loop: true,
+    instruments: GENRE_INSTRUMENTS[genreId],
     canTogglePause: true,
-    onPauseToggle: () => {
-      audioEngine.stopAll(false);
-    },
     onStop: () => {
       disposeNodes(disposables);
     },
