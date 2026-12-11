@@ -106,7 +106,8 @@ export interface PlaybackState {
   currentTimeSec: number;
   durationSec: number;
   meterLevel: number; // 0..1
-  meterBands: number[]; // 8 visual bars 0..1
+  meterBands: number[]; // 28 visual FFT bars 0..1
+  songMiniPeaks: number[] | null; // 36 peaks for uploaded song mini waveform
   masterVolume: number; // 0..1
   canTogglePause: boolean;
 }

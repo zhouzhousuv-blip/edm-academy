@@ -17,6 +17,30 @@ interface ActiveSession {
   canTogglePause?: boolean;
 }
 
+const FFT_BAR_COUNT = 28;
+const IDLE_BANDS = new Array<number>(FFT_BAR_COUNT).fill(0);
+
+function computeMiniPeaks(buffer: AudioBuffer, binCount = 36): number[] {
+  const ch = buffer.getChannelData(0);
+  const len = ch.length;
+  const perBin = Math.max(1, Math.floor(len / binCount));
+  const raw = new Array<number>(binCount).fill(0);
+  let maxVal = 1e-4;
+  for (let b = 0; b < binCount; b++) {
+    const start = b * perBin;
+    const end = Math.min(len, start + perBin);
+    const step = Math.max(1, Math.floor((end - start) / 200));
+    let peak = 0;
+    for (let i = start; i < end; i += step) {
+      const a = Math.abs(ch[i]);
+      if (a > peak) peak = a;
+    }
+    raw[b] = peak;
+    if (peak > maxVal) maxVal = peak;
+  }
+  return raw.map((v) => Math.max(0.12, Math.min(1, v / maxVal)));
+}
+
 class GlobalAudioEngine {
   private masterGain: Tone.Gain | null = null;
   private limiter: Tone.Limiter | null = null;
@@ -48,7 +72,8 @@ class GlobalAudioEngine {
     currentTimeSec: 0,
     durationSec: 0,
     meterLevel: 0,
-    meterBands: [0, 0, 0, 0, 0, 0, 0, 0],
+    meterBands: [...IDLE_BANDS],
+    songMiniPeaks: null,
     masterVolume: 0.82,
     canTogglePause: false,
   };
@@ -59,7 +84,7 @@ class GlobalAudioEngine {
       this.masterGain = new Tone.Gain(this.state.masterVolume);
       this.limiter = new Tone.Limiter(-1.5);
       this.meter = new Tone.Meter({ normalRange: true, smoothing: 0.72 });
-      this.fft = new Tone.FFT(32);
+      this.fft = new Tone.FFT(64);
 
       this.masterGain.connect(this.limiter);
       this.limiter.connect(this.meter);
@@ -159,7 +184,7 @@ class GlobalAudioEngine {
       currentTimeSec: preserveSongTrack ? this.songOffsetSec : 0,
       durationSec: preserveSongTrack && this.songBuffer ? this.songBuffer.duration : 0,
       meterLevel: 0,
-      meterBands: [0, 0, 0, 0, 0, 0, 0, 0],
+      meterBands: [...IDLE_BANDS],
       canTogglePause: Boolean(preserveSongTrack && this.songBuffer),
     };
     this.emit();
@@ -202,13 +227,12 @@ class GlobalAudioEngine {
     this.songTitle = title;
     this.songOffsetSec = 0;
     this.songIsPaused = false;
-    if (buffer) {
-      this.state = {
-        ...this.state,
-        bpm: this.state.isPlaying ? this.state.bpm : bpm,
-      };
-      this.emit();
-    }
+    this.state = {
+      ...this.state,
+      songMiniPeaks: buffer ? computeMiniPeaks(buffer, 36) : null,
+      bpm: buffer ? (this.state.isPlaying ? this.state.bpm : bpm) : this.state.bpm,
+    };
+    this.emit();
   }
 
   private stopSongSourceOnly() {
@@ -367,9 +391,9 @@ class GlobalAudioEngine {
       const duration = this.session?.durationSec || 1;
       const progress = Math.max(0, Math.min(1, currentSec / duration));
 
-      // Read live meter and FFT bands
+      // Read live meter and 28 smoothed FFT spectrum bands
       let level = 0;
-      const bands = [0, 0, 0, 0, 0, 0, 0, 0];
+      const bands = new Array<number>(FFT_BAR_COUNT).fill(0);
       if (this.meter) {
         const val = this.meter.getValue();
         const num = Array.isArray(val) ? Math.max(...val) : val;
@@ -377,11 +401,16 @@ class GlobalAudioEngine {
       }
       if (this.fft) {
         const vals = this.fft.getValue();
-        if (vals && vals.length >= 16) {
-          for (let i = 0; i < 8; i++) {
-            const db = vals[i * 2] ?? -100;
-            const norm = Math.max(0.06, Math.min(1, (db + 88) / 68));
-            bands[i] = Number.isFinite(norm) ? norm : 0.08;
+        if (vals && vals.length >= FFT_BAR_COUNT) {
+          for (let i = 0; i < FFT_BAR_COUNT; i++) {
+            // Focus on musically rich bins (skip DC bin 0, map across 1..30)
+            const binIdx = Math.min(vals.length - 1, i + 1);
+            const db = vals[binIdx] ?? -100;
+            const target = Math.max(0.08, Math.min(1, (db + 92) / 64));
+            const prev = this.state.meterBands[i] ?? 0.08;
+            // Smooth attack & fluid release
+            const smoothed = target > prev ? prev * 0.35 + target * 0.65 : prev * 0.68 + target * 0.32;
+            bands[i] = Number.isFinite(smoothed) ? smoothed : 0.08;
           }
         }
       }
