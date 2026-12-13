@@ -723,14 +723,27 @@ export async function analyzeAudioFile(
 ): Promise<{ buffer: AudioBuffer; report: SongAnalysisReport }> {
   const arrayBuffer = await file.arrayBuffer();
 
-  // Decode using native browser AudioContext
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  const decodeCtx = new AudioCtx();
+  // Prefer OfflineAudioContext for file decoding so uploading songs NEVER claims OS audio hardware
+  // or pushes Chrome / iOS WebKit's live AudioContext into an 'interrupted' state after File Picker.
   let audioBuffer: AudioBuffer;
-  try {
-    audioBuffer = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
-  } finally {
-    await decodeCtx.close().catch(() => {});
+  const OfflineCtx =
+    window.OfflineAudioContext ||
+    (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+      .webkitOfflineAudioContext;
+
+  if (OfflineCtx) {
+    const offlineCtx = new OfflineCtx(1, 1, 44100);
+    audioBuffer = await offlineCtx.decodeAudioData(arrayBuffer.slice(0));
+  } else {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const decodeCtx = new AudioCtx();
+    try {
+      audioBuffer = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+    } finally {
+      await decodeCtx.close().catch(() => {});
+    }
   }
 
   const { duration, sampleRate, numberOfChannels, length } = audioBuffer;

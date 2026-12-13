@@ -103,6 +103,7 @@ class GlobalAudioEngine {
   private state: PlaybackState = {
     isPlaying: false,
     isPaused: false,
+    loadingSourceId: null,
     sourceKind: 'idle',
     sourceId: null,
     title: '准备就绪 · 点击任意模块试听电音',
@@ -271,6 +272,26 @@ class GlobalAudioEngine {
     this.emit();
   }
 
+  public setLoadingSession(
+    sourceKind: AudioSourceKind,
+    sourceId: string,
+    title: string,
+    subtitle = '正在载入原声采样…'
+  ) {
+    this.state = {
+      ...this.state,
+      isPlaying: false,
+      isPaused: false,
+      loadingSourceId: sourceId,
+      sourceKind,
+      sourceId,
+      title,
+      subtitle,
+      canTogglePause: false,
+    };
+    this.emit();
+  }
+
   public stopAll(preserveSongTrack = false) {
     this.stopGeneration++;
     try {
@@ -302,6 +323,7 @@ class GlobalAudioEngine {
         ...this.state,
         isPlaying: false,
         isPaused: true,
+        loadingSourceId: null,
         sourceKind: 'analyzer',
         sourceId: `analyzer-${this.activeAnalyzerSlot}`,
         title: activeTrack.title,
@@ -318,6 +340,7 @@ class GlobalAudioEngine {
         ...this.state,
         isPlaying: false,
         isPaused: false,
+        loadingSourceId: null,
         sourceKind: 'idle',
         sourceId: null,
         title: '准备就绪 · 点击任意模块试听电音',
@@ -347,6 +370,7 @@ class GlobalAudioEngine {
       ...this.state,
       isPlaying: true,
       isPaused: false,
+      loadingSourceId: null,
       sourceKind: session.sourceKind,
       sourceId: session.sourceId,
       title: session.title,
@@ -362,31 +386,50 @@ class GlobalAudioEngine {
     this.emit();
   }
 
-  // ---- Local Uploaded Song Buffer Playback (Modular SongEffectBus + Dual A/B Support) ----
+  // ---- Local Uploaded Song Buffer Playback (Transparent Hi-Fi SongEffectBus + Dual A/B Support) ----
 
+  /**
+   * Uploaded commercial songs are already mastered; bypass the synth MasterBus EQ3 + Compressor
+   * and route directly to rawCtx.destination for bit-transparent hi-fi playback on Safari & Chrome.
+   */
   private getSongBusDestination(): { rawCtx: AudioContext; destination: AudioNode } {
     const rawCtx = Tone.getContext().rawContext as AudioContext;
-    let destination: AudioNode = rawCtx.destination;
     this.songBusConnectedToMaster = false;
-    try {
-      const toneInput = masterBus.input.input as unknown as AudioNode;
-      if (toneInput && typeof toneInput.connect === 'function') {
-        destination = toneInput;
-        this.songBusConnectedToMaster = true;
-      }
-    } catch {
-      // fallback to rawCtx.destination
+    return { rawCtx, destination: rawCtx.destination };
+  }
+
+  /**
+   * Synchronously trigger AudioContext unlock inside the user gesture and guard with a short timeout.
+   * Handles both 'suspended' and WebKit/iOS Chrome's 'interrupted' state after OS File Picker returns.
+   */
+  private async ensureRawContextRunning(rawCtx: AudioContext): Promise<void> {
+    const state = rawCtx.state as string;
+    if (state === 'running') return;
+
+    // Kick resume() immediately before any await so Chrome preserves the user-gesture activation
+    const resumePromise = rawCtx.resume().catch(() => {});
+    const toneStartPromise = Tone.start().catch(() => {});
+
+    await Promise.race([
+      Promise.all([resumePromise, toneStartPromise]),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
+    ]);
+
+    // If still interrupted/suspended on iOS/Chrome, fire one extra non-blocking nudge
+    if ((rawCtx.state as string) !== 'running') {
+      void rawCtx.resume().catch(() => {});
     }
-    return { rawCtx, destination };
   }
 
   private ensureSongPlayerBus(): SongEffectBus {
     if (this.songPlayerBus) return this.songPlayerBus;
     const { rawCtx, destination } = this.getSongBusDestination();
     this.songPlayerBus = new SongEffectBus(rawCtx, destination);
-    // Mount kick-protecting Mid-Side vocal reducer inside the modular effect slot
-    this.vocalReducer = new MidSideVocalReducer(rawCtx, this.vocalReducerSettings);
-    this.songPlayerBus.attachEffect(this.vocalReducer);
+    // True-bypass by default: only mount Mid-Side vocal reducer when actually enabled
+    if (this.vocalReducerSettings.enabled && this.vocalReducerSettings.strength > 0) {
+      this.vocalReducer = new MidSideVocalReducer(rawCtx, this.vocalReducerSettings);
+      this.songPlayerBus.attachEffect(this.vocalReducer);
+    }
     return this.songPlayerBus;
   }
 
@@ -404,14 +447,30 @@ class GlobalAudioEngine {
 
   /**
    * Real-time kick-protecting Mid-Side vocal reduction (mobile single, desktop default, and dual A/B).
+   * Uses true hardware-clean bypass when disabled so normal song playback stays uncolored on Safari.
    */
   public setAnalyzerVocalReduction(settings: VocalReducerSettings) {
     this.vocalReducerSettings = {
       enabled: settings.enabled,
       strength: Math.max(0, Math.min(100, settings.strength)),
     };
-    if (this.vocalReducer) {
-      this.vocalReducer.update(this.vocalReducerSettings);
+    if (!this.songPlayerBus) return;
+
+    const shouldActivate =
+      this.vocalReducerSettings.enabled && this.vocalReducerSettings.strength > 0;
+
+    if (shouldActivate) {
+      if (!this.vocalReducer) {
+        const rawCtx = Tone.getContext().rawContext as AudioContext;
+        this.vocalReducer = new MidSideVocalReducer(rawCtx, this.vocalReducerSettings);
+        this.songPlayerBus.attachEffect(this.vocalReducer);
+      } else {
+        this.vocalReducer.update(this.vocalReducerSettings);
+      }
+    } else if (this.vocalReducer) {
+      // Detach & dispose matrix completely for transparent bypass
+      this.songPlayerBus.attachEffect(null);
+      this.vocalReducer = null;
     }
   }
 
@@ -625,7 +684,9 @@ class GlobalAudioEngine {
     const track = this.analyzerTracks[slot];
     if (!track) return;
 
-    await this.ensureStarted();
+    // Unlock AudioContext immediately inside the user tap gesture (handles both 'suspended' & 'interrupted')
+    const rawCtx = Tone.getContext().rawContext as AudioContext;
+    await this.ensureRawContextRunning(rawCtx);
 
     const duration = track.buffer.duration;
     const rangeStart =
@@ -654,9 +715,8 @@ class GlobalAudioEngine {
     // Stop any previous playback (Tone or Web Audio) strictly before starting new track
     this.stopAll(false);
 
-    const rawCtx = Tone.getContext().rawContext as AudioContext;
-    if (rawCtx.state === 'suspended') {
-      await rawCtx.resume();
+    if ((rawCtx.state as string) !== 'running') {
+      await this.ensureRawContextRunning(rawCtx);
     }
 
     this.activeAnalyzerSlot = slot;
@@ -664,7 +724,6 @@ class GlobalAudioEngine {
 
     const hasBothTracks = Boolean(this.analyzerTracks.A && this.analyzerTracks.B);
     const useFourStemMixer = slot === 'A' && Boolean(this.analyzerStems) && !hasBothTracks;
-    const masterTrim = this.songBusConnectedToMaster ? 1 : this.state.masterVolume;
 
     const slotPrefix = hasBothTracks ? `[曲目 ${slot}] ` : '';
 
@@ -688,6 +747,7 @@ class GlobalAudioEngine {
       });
     } else {
       const bus = this.ensureSongPlayerBus();
+      const masterTrim = this.songBusConnectedToMaster ? 1 : this.state.masterVolume;
       const comp = this.getAnalyzerLoudnessCompensation();
       const loudnessGain = slot === 'A' ? comp.gainA : comp.gainB;
       const playDuration =

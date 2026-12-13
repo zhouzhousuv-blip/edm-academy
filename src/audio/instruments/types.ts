@@ -1,6 +1,7 @@
 import * as Tone from 'tone';
 import { InstrumentCardData, InstrumentId } from '../../types/edm';
 import { SidechainBus } from '../masterBus';
+import { getDecodedFolderBuffers } from '../sampleCache';
 
 export type InstrumentEngineType = 'sampler' | 'synth';
 
@@ -80,61 +81,40 @@ export interface SafeSamplerOptions {
 }
 
 /**
- * Loads a Tone.Sampler from localized public/samples/ and waits for Tone.loaded().
- * Automatically returns null (triggering graceful synth fallback) on 404, decode failure, or timeout.
+ * Loads a Tone.Sampler from memory-cached decoded AudioBuffers (pre-fetched from public/samples/).
+ * Passing pre-decoded AudioBuffers constructs Tone.Sampler synchronously without waiting on global
+ * Tone.loaded() or Reverb offline IR generation. Returns null on failure/timeout for synth fallback.
  */
 export async function loadSamplerSafe(
   options: SafeSamplerOptions
 ): Promise<Tone.Sampler | null> {
-  const baseUrl = getSampleBaseUrl(options.folder);
-  const timeoutMs = options.timeoutMs ?? 6000;
+  const timeoutMs = options.timeoutMs ?? 5000;
 
-  return new Promise<Tone.Sampler | null>((resolve) => {
-    let settled = false;
-    let sampler: Tone.Sampler | null = null;
-
-    const finish = (result: Tone.Sampler | null) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      if (!result && sampler) {
-        try {
-          sampler.dispose();
-        } catch {
-          // ignore
-        }
-      }
-      resolve(result);
-    };
-
-    const timer = window.setTimeout(() => {
-      console.warn(`[SoundEngine] Sampler load timeout (${options.folder}), using synth fallback.`);
-      finish(null);
-    }, timeoutMs);
-
-    try {
-      sampler = new Tone.Sampler({
-        urls: options.urls,
-        baseUrl,
-        attack: options.attack ?? 0.005,
-        release: options.release ?? 1.2,
-        volume: options.volume ?? -4,
-        onload: () => {
-          void Tone.loaded()
-            .then(() => finish(sampler))
-            .catch(() => finish(null));
-        },
-        onerror: (err) => {
-          console.warn(
-            `[SoundEngine] Sampler load failed (${options.folder}), using synth fallback.`,
-            err
-          );
-          finish(null);
-        },
-      });
-    } catch (err) {
-      console.warn(`[SoundEngine] Sampler init failed (${options.folder}), using synth fallback.`, err);
-      finish(null);
+  try {
+    const decodedMap = await getDecodedFolderBuffers(
+      options.folder,
+      options.urls,
+      timeoutMs
+    );
+    if (!decodedMap) {
+      console.warn(
+        `[SoundEngine] Sampler unavailable (${options.folder}), using synth fallback.`
+      );
+      return null;
     }
-  });
+
+    const sampler = new Tone.Sampler({
+      urls: decodedMap,
+      attack: options.attack ?? 0.005,
+      release: options.release ?? 1.2,
+      volume: options.volume ?? -4,
+    });
+    return sampler;
+  } catch (err) {
+    console.warn(
+      `[SoundEngine] Sampler init failed (${options.folder}), using synth fallback.`,
+      err
+    );
+    return null;
+  }
 }

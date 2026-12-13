@@ -117,9 +117,12 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
   } = useDeviceCapability();
   const [inputMode, setInputMode] = useState<InputMode>('file');
 
-  // Dual-slot Track State (1 track = Single Mode, 2 tracks = Automatic A/B Mode)
+  // Dual-slot Track State (strictly for 'file' mode: 1 track = Single Mode, 2 tracks = Automatic A/B Mode)
   const [trackA, setTrackA] = useState<AnalyzedTrackEntry | null>(null);
   const [trackB, setTrackB] = useState<AnalyzedTrackEntry | null>(null);
+  // Isolated tracks for 'url' (direct audio link) and 'record' (live capture) modes
+  const [urlTrack, setUrlTrack] = useState<AnalyzedTrackEntry | null>(null);
+  const [recordTrack, setRecordTrack] = useState<AnalyzedTrackEntry | null>(null);
   const [analyzingSlot, setAnalyzingSlot] = useState<AnalyzerTrackSlot | null>(null);
   const [generatingSampleSlot, setGeneratingSampleSlot] = useState<AnalyzerTrackSlot | null>(null);
   const [dragTarget, setDragTarget] = useState<'empty' | 'A' | 'B' | null>(null);
@@ -173,8 +176,15 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
     [mediaUrl, detectedYoutube]
   );
 
-  const isDualMode = Boolean(trackA && trackB);
-  const singleTrack = !isDualMode ? trackA || trackB : null;
+  const isDualMode = inputMode === 'file' && Boolean(trackA && trackB);
+  const singleTrack =
+    inputMode === 'file'
+      ? !isDualMode
+        ? trackA || trackB
+        : null
+      : inputMode === 'record'
+        ? recordTrack
+        : urlTrack;
   const singleReport = singleTrack?.report ?? null;
 
   const isSingleSongPlaying =
@@ -235,24 +245,130 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
     if (fileInputBRef.current) fileInputBRef.current.value = '';
   };
 
-  // Clear everything (used by URL / Record clear buttons)
-  const handleClearAll = useCallback(() => {
+  const syncEngineToTracks = useCallback(
+    (primary: AnalyzedTrackEntry | null, secondary: AnalyzedTrackEntry | null) => {
+      audioEngine.setAnalyzerTrack(
+        'A',
+        primary
+          ? {
+              buffer: primary.buffer,
+              title: primary.report.fileName,
+              bpm: primary.report.bpm,
+              avgRms: primary.report.avgRms,
+              instruments: inferInstrumentsFromReport(primary.report),
+            }
+          : null
+      );
+      audioEngine.setAnalyzerTrack(
+        'B',
+        secondary
+          ? {
+              buffer: secondary.buffer,
+              title: secondary.report.fileName,
+              bpm: secondary.report.bpm,
+              avgRms: secondary.report.avgRms,
+              instruments: inferInstrumentsFromReport(secondary.report),
+            }
+          : null
+      );
+    },
+    []
+  );
+
+  // Switch between 'file' / 'url' / 'record' with strict data isolation
+  const handleSwitchInputMode = useCallback(
+    (nextMode: InputMode) => {
+      if (nextMode === inputMode) return;
+      setInputMode(nextMode);
+      setErrorMsg(null);
+      releaseAllStems();
+      setActiveSlot('A');
+      setDropAlign(false);
+      setLoudnessMatch(false);
+      audioEngine.setAnalyzerLoudnessMatch(false);
+
+      if (nextMode === 'file') {
+        syncEngineToTracks(trackA, trackB);
+      } else if (nextMode === 'record') {
+        syncEngineToTracks(recordTrack, null);
+      } else {
+        syncEngineToTracks(urlTrack, null);
+      }
+    },
+    [inputMode, trackA, trackB, recordTrack, urlTrack, releaseAllStems, syncEngineToTracks]
+  );
+
+  // Clear only URL analysis state (does not wipe uploaded A/B files or recordings)
+  const handleClearUrlAnalysis = useCallback(() => {
     releaseAllStems();
-    setTrackA(null);
-    setTrackB(null);
-    setActiveSlot('A');
-    setDropAlign(false);
-    setLoudnessMatch(false);
     setYoutubeReport(null);
+    setUrlTrack(null);
     setMediaUrl('');
     setAnalyzedUrl(null);
     setErrorMsg(null);
     setAiError(null);
     setAiResult(null);
-    clearInputFileRefs();
     audioEngine.setAnalyzerTrack('A', null);
     audioEngine.setAnalyzerTrack('B', null);
   }, [releaseAllStems]);
+
+  // Clear only live-recorded analysis state (does not wipe uploaded A/B files)
+  const handleClearRecordAnalysis = useCallback(() => {
+    releaseAllStems();
+    setRecordTrack(null);
+    setErrorMsg(null);
+    setAiError(null);
+    setAiResult(null);
+    audioEngine.setAnalyzerTrack('A', null);
+    audioEngine.setAnalyzerTrack('B', null);
+  }, [releaseAllStems]);
+
+  // Analyze a direct-URL audio file or live recording strictly inside its own isolated mode
+  const analyzeStandaloneTrack = useCallback(
+    async (target: 'url' | 'record', file: File) => {
+      setErrorMsg(null);
+      releaseAllStems();
+      setAiResult(null);
+      setAiError(null);
+      audioEngine.setAnalyzerTrack('A', null);
+      audioEngine.setAnalyzerTrack('B', null);
+      if (target === 'url') {
+        setYoutubeReport(null);
+        setUrlTrack(null);
+      } else {
+        setRecordTrack(null);
+      }
+
+      setAnalyzingSlot('A');
+      try {
+        const { buffer, report } = await analyzeAudioFile(file);
+        const instruments = inferInstrumentsFromReport(report);
+        audioEngine.setAnalyzerTrack('A', {
+          buffer,
+          title: report.fileName,
+          bpm: report.bpm,
+          avgRms: report.avgRms,
+          instruments,
+        });
+        const entry: AnalyzedTrackEntry = { slot: 'A', file, buffer, report };
+        if (target === 'url') {
+          setUrlTrack(entry);
+        } else {
+          setRecordTrack(entry);
+        }
+        setActiveSlot('A');
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : '音频解码失败，请确认文件未损坏且为常见 MP3 / WAV / M4A 格式。';
+        setErrorMsg(`解码或分析失败：${msg}`);
+      } finally {
+        setAnalyzingSlot(null);
+      }
+    },
+    [releaseAllStems]
+  );
 
   // Analyze & assign a file into slot 'A' or 'B' (preserving the other slot untouched!)
   const analyzeIntoSlot = useCallback(async (slot: AnalyzerTrackSlot, file: File) => {
@@ -443,27 +559,33 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
   // Helper: play a specific slot with optional Drop-to-Drop clamping
   const playSlotAt = useCallback(
     (slot: AnalyzerTrackSlot, sec?: number, forceDropAlign?: boolean) => {
-      const entry = slot === 'A' ? trackA : trackB;
+      const entry =
+        inputMode === 'file'
+          ? slot === 'A'
+            ? trackA
+            : trackB
+          : singleTrack;
       if (!entry) return;
+      const effectiveSlot: AnalyzerTrackSlot = inputMode === 'file' ? slot : 'A';
       const useDrop = typeof forceDropAlign === 'boolean' ? forceDropAlign : dropAlign;
-      setActiveSlot(slot);
+      setActiveSlot(effectiveSlot);
 
-      if (useDrop && trackA && trackB) {
+      if (useDrop && inputMode === 'file' && trackA && trackB) {
         const win = getDropComparisonWindow(entry.report);
         const target =
           typeof sec === 'number'
             ? Math.max(win.startSec, Math.min(win.endSec - 0.1, sec))
             : win.startSec;
-        void audioEngine.playAnalyzerTrack(slot, target, {
+        void audioEngine.playAnalyzerTrack(effectiveSlot, target, {
           rangeStartSec: win.startSec,
           rangeEndSec: win.endSec,
           loopRange: true,
         });
       } else {
-        void audioEngine.playAnalyzerTrack(slot, sec);
+        void audioEngine.playAnalyzerTrack(effectiveSlot, sec);
       }
     },
-    [trackA, trackB, dropAlign]
+    [inputMode, trackA, trackB, singleTrack, dropAlign]
   );
 
   // Instant A <-> B Switch (mapped to button & Tab key, strictly anti-overlap!)
@@ -579,14 +701,12 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
         }
         saveGeminiKey(geminiKey);
         const ytRes = await runGeminiYoutubeAnalysis(trimmed, geminiKey);
-        setTrackA(null);
-        setTrackB(null);
+        setUrlTrack(null);
         setYoutubeReport(ytRes);
         setAnalyzedUrl(trimmed);
       } else {
         const fetchedFile = await fetchDirectAudioUrlAsFile(trimmed);
-        const targetSlot: AnalyzerTrackSlot = trackA && !trackB ? 'B' : 'A';
-        await analyzeIntoSlot(targetSlot, fetchedFile);
+        await analyzeStandaloneTrack('url', fetchedFile);
         setAnalyzedUrl(trimmed);
       }
     } catch (err) {
@@ -621,8 +741,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
           onAutoStop: (recordedFile) => {
             setIsRecording(false);
             recorderRef.current = null;
-            const targetSlot: AnalyzerTrackSlot = trackA && !trackB ? 'B' : 'A';
-            void analyzeIntoSlot(targetSlot, recordedFile);
+            void analyzeStandaloneTrack('record', recordedFile);
           },
         },
         45
@@ -646,8 +765,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
       setErrorMsg('录制的音频过短或为空，请确保声音正在播放并至少录制 5 秒以上。');
       return;
     }
-    const targetSlot: AnalyzerTrackSlot = trackA && !trackB ? 'B' : 'A';
-    await analyzeIntoSlot(targetSlot, file);
+    await analyzeStandaloneTrack('record', file);
   };
 
   const handleCopyPrompt = async (text: string, target: 'local' | 'ai') => {
@@ -666,7 +784,10 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
   };
 
   const handleRunGemini = async () => {
-    const targetFile = (activeSlot === 'B' ? trackB?.file : trackA?.file) || trackA?.file || trackB?.file;
+    const targetFile =
+      inputMode === 'file'
+        ? (activeSlot === 'B' ? trackB?.file : trackA?.file) || trackA?.file || trackB?.file
+        : singleTrack?.file;
     if (!targetFile) {
       setAiError('请先上传或录制一段音频再启动 AI 深度听歌。');
       return;
@@ -750,10 +871,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => {
-                  setInputMode(tab.id);
-                  setErrorMsg(null);
-                }}
+                onClick={() => handleSwitchInputMode(tab.id)}
                 className={`relative z-10 px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors duration-200 cursor-pointer whitespace-nowrap ${
                   active
                     ? 'text-[#0F1115] font-semibold'
@@ -1081,13 +1199,13 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                     analyzingSlot === null &&
                     analyzedUrl &&
                     analyzedUrl === mediaUrl.trim() &&
-                    (youtubeReport || trackA || trackB)
+                    (youtubeReport || urlTrack)
                 );
                 if (isUrlAnalyzed) {
                   return (
                     <button
                       type="button"
-                      onClick={handleClearAll}
+                      onClick={handleClearUrlAnalysis}
                       className="btn-studio-danger px-6 py-2.5 rounded-xl text-[13px] cursor-pointer shrink-0 inline-flex items-center justify-center gap-1.5"
                     >
                       <X className="w-4 h-4" />
@@ -1154,10 +1272,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setInputMode('record');
-                    setErrorMsg(null);
-                  }}
+                  onClick={() => handleSwitchInputMode('record')}
                   className="btn-studio shrink-0 px-4 py-2 rounded-xl text-[12px] font-medium cursor-pointer"
                 >
                   切到「边放边录」
@@ -1179,10 +1294,10 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                   通吃网易云 / QQ 音乐 / B 站 / Apple Music / Spotify！建议从「蓄力段」开始录到「副歌 Drop」约 20 秒，停录立刻出完整波形、实测 BPM 与三频报告。
                 </p>
               </div>
-              {!isRecording && analyzingSlot === null && (trackA || trackB) && (
+              {!isRecording && analyzingSlot === null && Boolean(recordTrack) && (
                 <button
                   type="button"
-                  onClick={handleClearAll}
+                  onClick={handleClearRecordAnalysis}
                   className="btn-studio-danger shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[12px] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -1301,8 +1416,8 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
         )}
       </div>
 
-      {/* === INTERACTIVE YOUTUBE BREAKDOWN REPORT === */}
-      {youtubeReport && <YoutubeReportPanel report={youtubeReport} />}
+      {/* === INTERACTIVE YOUTUBE BREAKDOWN REPORT (URL mode only) === */}
+      {inputMode === 'url' && youtubeReport && <YoutubeReportPanel report={youtubeReport} />}
 
       {/* === AUTOMATIC DUAL-TRACK A/B COMPARISON VIEW (2 Tracks Loaded) === */}
       {isDualMode && trackA && trackB && (

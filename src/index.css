@@ -22,6 +22,12 @@
 
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a {
+  touch-action: manipulation;
 }
 
 html,
@@ -81,14 +87,16 @@ body {
   transition: color 180ms var(--ease-standard);
 }
 
-.btn-studio:hover:not(:disabled) {
-  background-color: rgba(16, 185, 129, 0.16);
-  border-color: rgba(16, 185, 129, 0.55);
-  color: #34D399;
-}
+@media (hover: hover) and (pointer: fine) {
+  .btn-studio:hover:not(:disabled) {
+    background-color: rgba(16, 185, 129, 0.16);
+    border-color: rgba(16, 185, 129, 0.55);
+    color: #34D399;
+  }
 
-.btn-studio:hover:not(:disabled) svg {
-  color: #34D399;
+  .btn-studio:hover:not(:disabled) svg {
+    color: #34D399;
+  }
 }
 
 .btn-studio:active:not(:disabled) {
@@ -116,10 +124,12 @@ body {
   color: #0F1115;
 }
 
-.btn-studio-active:hover:not(:disabled) {
-  background-color: #34D399;
-  border-color: #34D399;
-  color: #0F1115;
+@media (hover: hover) and (pointer: fine) {
+  .btn-studio-active:hover:not(:disabled) {
+    background-color: #34D399;
+    border-color: #34D399;
+    color: #0F1115;
+  }
 }
 
 .btn-studio-active:active:not(:disabled) {
@@ -142,10 +152,12 @@ body {
   color: #FFFFFF;
 }
 
-.btn-studio-danger:hover:not(:disabled) {
-  background-color: #EF4444;
-  border-color: #EF4444;
-  color: #FFFFFF;
+@media (hover: hover) and (pointer: fine) {
+  .btn-studio-danger:hover:not(:disabled) {
+    background-color: #EF4444;
+    border-color: #EF4444;
+    color: #FFFFFF;
+  }
 }
 
 .btn-studio-danger:active:not(:disabled) {

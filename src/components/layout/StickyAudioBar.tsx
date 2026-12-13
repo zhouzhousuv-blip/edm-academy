@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Loader2, Pause, Play } from 'lucide-react';
 import { audioEngine } from '../../audio/audioEngine';
 import { formatTime } from '../../audio/songAnalyzer';
 import { INSTRUMENT_MAP } from '../../data/instruments';
@@ -86,13 +86,21 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
           <button
             type="button"
             onClick={() => audioEngine.togglePlayPause()}
-            disabled={!isPlaying && !canTogglePause}
-            title={isPlaying ? '暂停播放（保留进度）' : '继续播放'}
+            disabled={(!isPlaying && !canTogglePause) || Boolean(playback.loadingSourceId)}
+            title={
+              playback.loadingSourceId
+                ? '正在载入原声采样…'
+                : isPlaying
+                  ? '暂停播放（保留进度）'
+                  : '继续播放'
+            }
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer ${
-              isPlaying ? 'btn-studio-active' : 'btn-studio'
+              isPlaying || playback.loadingSourceId ? 'btn-studio-active' : 'btn-studio'
             }`}
           >
-            {isPlaying ? (
+            {playback.loadingSourceId ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : isPlaying ? (
               <Pause className="w-4 h-4 fill-current" />
             ) : (
               <Play className="w-4 h-4 fill-current ml-0.5" />

@@ -5,6 +5,7 @@ import { getDefaultTuningParams, getInstrumentPlugin } from './instrumentRegistr
 import { attachBackingDrums, attachSidechainClock } from './instruments/backingDrums';
 import { InstrumentAudioRig, InstrumentTuningParams } from './instruments/types';
 import { createSessionBus, fadeOutAndDisposeSession, SidechainBus } from './masterBus';
+import { isFolderDecoded } from './sampleCache';
 
 // Per-instrument live tuning overrides (persist within page session, resettable anytime)
 const liveTuningStore: Partial<Record<InstrumentId, InstrumentTuningParams>> = {};
@@ -78,6 +79,21 @@ export async function playInstrumentDemo(
 
   const plugin = getInstrumentPlugin(instrumentId);
   const tuning = getInstrumentTuning(instrumentId);
+
+  // If this sampler instrument hasn't decoded yet (e.g. cold tap within first second),
+  // surface immediate visual feedback within 1 frame so the tap never feels frozen.
+  if (
+    plugin.engineType === 'sampler' &&
+    plugin.sampleConfig &&
+    !isFolderDecoded(plugin.sampleConfig.folder, plugin.sampleConfig.urls)
+  ) {
+    audioEngine.setLoadingSession(
+      'instrument',
+      sessionKey,
+      `${plugin.meta.name}（${withDrums ? '带鼓点试听' : '单音色试听'}）`,
+      `${plugin.meta.englishName} · 正在解码原声采样…`
+    );
+  }
 
   const transport = Tone.getTransport();
   transport.bpm.value = plugin.bpm;

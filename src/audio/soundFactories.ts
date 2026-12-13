@@ -1,4 +1,5 @@
 import * as Tone from 'tone';
+import { detectDeviceCapability } from '../utils/deviceCapability';
 import { loadSamplerSafe } from './instruments/types';
 
 export interface DisposableLike {
@@ -56,8 +57,10 @@ export async function createStudioPiano(
 ): Promise<PianoVoiceHandle> {
   const disposables: DisposableLike[] = [];
 
+  const { isMobile } = detectDeviceCapability();
+  const rawDecay = options?.reverbDecay ?? 4.2;
   const reverb = new Tone.Reverb({
-    decay: options?.reverbDecay ?? 4.2,
+    decay: isMobile ? Math.min(rawDecay, 2.8) : rawDecay,
     wet: options?.reverbWet ?? 0.44,
   }).connect(destination);
   const chorus = new Tone.Chorus({
@@ -146,18 +149,23 @@ export async function createStudioGuitar(
   const disposables: DisposableLike[] = [];
 
   const reverb = new Tone.Reverb({
-    decay: 1.6,
+    decay: 1.5,
     wet: options?.reverbWet ?? 0.22,
   }).connect(destination);
   const bodyEq = new Tone.EQ3({
-    low: 2,
-    mid: -1.5,
-    high: 1,
+    low: 0.5,
+    mid: -2,
+    high: 0.5,
     lowFrequency: 220,
     highFrequency: 4500,
   }).connect(reverb);
+  const highpass = new Tone.Filter({
+    type: 'highpass',
+    frequency: 95,
+    rolloff: -12,
+  }).connect(bodyEq);
 
-  disposables.push(bodyEq, reverb);
+  disposables.push(highpass, bodyEq, reverb);
 
   const sampler = await loadSamplerSafe({
     folder: 'guitar-acoustic',
@@ -167,9 +175,9 @@ export async function createStudioGuitar(
       C4: 'C4.mp3',
       C5: 'C5.mp3',
     },
-    attack: 0.003,
-    release: 0.85,
-    volume: options?.volume ?? -6,
+    attack: 0.004,
+    release: 0.45,
+    volume: (options?.volume ?? -6) - 7,
   });
 
   if (options?.isCancelled?.()) {
@@ -182,13 +190,13 @@ export async function createStudioGuitar(
   }
 
   if (sampler) {
-    sampler.connect(bodyEq);
+    sampler.connect(highpass);
     disposables.push(sampler);
     return {
       strum: (time, strings, opts) => {
         const down = opts?.down ?? true;
         const dur = opts?.dur ?? '8n.';
-        const vel = opts?.vel ?? 0.78;
+        const vel = Math.min(0.64, (opts?.vel ?? 0.72) * 0.78);
         const spreadSec = (opts?.spreadMs ?? 20) / 1000;
         const ordered = down ? strings : [...strings].reverse();
         ordered.forEach((n, idx) => {
@@ -196,7 +204,7 @@ export async function createStudioGuitar(
             n,
             dur,
             time + idx * spreadSec,
-            Math.max(0.42, vel - idx * 0.03)
+            Math.max(0.32, vel - idx * 0.03)
           );
         });
       },
@@ -209,11 +217,11 @@ export async function createStudioGuitar(
   const pool: Tone.PluckSynth[] = [];
   for (let i = 0; i < 6; i++) {
     const s = new Tone.PluckSynth({
-      attackNoise: 1.3,
-      dampening: 3400,
-      resonance: 0.96,
-      volume: (options?.volume ?? -6) - 4,
-    }).connect(bodyEq);
+      attackNoise: 0.85,
+      dampening: 3200,
+      resonance: 0.92,
+      volume: (options?.volume ?? -6) - 7,
+    }).connect(highpass);
     pool.push(s);
     disposables.push(s);
   }

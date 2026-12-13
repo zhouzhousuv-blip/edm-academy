@@ -1,5 +1,6 @@
 import * as Tone from 'tone';
 import { INSTRUMENT_MAP } from '../../data/instruments';
+import { detectDeviceCapability } from '../../utils/deviceCapability';
 import { InstrumentPlugin, InstrumentTuningParams, loadSamplerSafe } from './types';
 
 export const reverbPianoPlugin: InstrumentPlugin = {
@@ -32,10 +33,12 @@ export const reverbPianoPlugin: InstrumentPlugin = {
   },
   async buildRig({ sidechainBus, params, isCancelled }) {
     const disposables: Array<{ dispose?: () => void; stop?: () => void }> = [];
+    const { isMobile } = detectDeviceCapability();
 
-    const reverb = new Tone.Reverb({ decay: 4.8, wet: params.reverbWet }).connect(
-      sidechainBus.input
-    );
+    const reverb = new Tone.Reverb({
+      decay: isMobile ? 2.8 : 4.8,
+      wet: params.reverbWet,
+    }).connect(sidechainBus.input);
     const delay = new Tone.FeedbackDelay({
       delayTime: '8n',
       feedback: 0.22,

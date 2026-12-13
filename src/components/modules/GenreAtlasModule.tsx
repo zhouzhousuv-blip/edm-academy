@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Loader2, Pause, Play } from 'lucide-react';
 import { playGenreDemo } from '../../audio/genreDemos';
 import { GENRES } from '../../data/genres';
 import { GenreId, PlaybackState } from '../../types/edm';
@@ -39,17 +39,20 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
             playback.sourceKind === 'genre' && playback.sourceId === genre.id;
           const isThisPlaying = playback.isPlaying && isThisSession;
           const isThisPaused = playback.isPaused && isThisSession;
+          const isThisLoading =
+            playback.sourceKind === 'genre' && playback.loadingSourceId === genre.id;
 
           return (
             <article
               key={genre.id}
               className="@container studio-card p-5 sm:p-6 flex flex-col justify-between gap-5 theme-transition"
               style={{
-                borderColor: isThisPlaying
-                  ? 'rgba(16, 185, 129, 0.55)'
-                  : isThisPaused
-                    ? 'rgba(16, 185, 129, 0.3)'
-                    : 'rgba(255, 255, 255, 0.06)',
+                borderColor:
+                  isThisPlaying || isThisLoading
+                    ? 'rgba(16, 185, 129, 0.55)'
+                    : isThisPaused
+                      ? 'rgba(16, 185, 129, 0.3)'
+                      : 'rgba(255, 255, 255, 0.06)',
                 backgroundColor: isThisPlaying ? '#1A1F26' : '#171A21',
               }}
             >
@@ -75,10 +78,17 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
                     className={`shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer ${
                       isThisPlaying
                         ? 'btn-studio-active playing-pulse'
-                        : 'btn-studio'
+                        : isThisLoading
+                          ? 'btn-studio-active'
+                          : 'btn-studio'
                     }`}
                   >
-                    {isThisPlaying ? (
+                    {isThisLoading ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>载入采样中…</span>
+                      </>
+                    ) : isThisPlaying ? (
                       <>
                         <Pause className="w-3.5 h-3.5 fill-current" />
                         <span>暂停试听</span>

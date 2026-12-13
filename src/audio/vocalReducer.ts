@@ -47,12 +47,22 @@ export class MidSideVocalReducer implements SongEffectProcessor {
 
     this.input = ctx.createGain();
     this.input.gain.value = 1;
+    this.input.channelCount = 2;
+    this.input.channelCountMode = 'explicit';
 
     this.output = ctx.createGain();
     this.output.gain.value = 1;
+    this.output.channelCount = 2;
+    this.output.channelCountMode = 'explicit';
 
     this.splitter = ctx.createChannelSplitter(2);
+    this.splitter.channelCount = 2;
+    this.splitter.channelCountMode = 'explicit';
+    this.splitter.channelInterpretation = 'discrete';
+
     this.merger = ctx.createChannelMerger(2);
+    this.merger.channelCount = 2;
+    this.merger.channelCountMode = 'explicit';
 
     // Mid = 0.5 * L + 0.5 * R
     this.lToMid = ctx.createGain();

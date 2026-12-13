@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Pause, Play, SlidersHorizontal, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Loader2, Pause, Play, SlidersHorizontal, X } from 'lucide-react';
 import { playInstrumentDemo } from '../../audio/instrumentDemos';
 import { INSTRUMENT_PLUGINS } from '../../audio/instrumentRegistry';
 import { InstrumentCardData, InstrumentId, PlaybackState } from '../../types/edm';
@@ -25,6 +25,11 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
   const [cols, setCols] = useState<number>(getColumnCount);
   const [tuningDrawerOpen, setTuningDrawerOpen] = useState<boolean>(false);
   const [tuningTargetId, setTuningTargetId] = useState<InstrumentId>('reverb-piano');
+  const touchDragRef = useRef<{ x: number; y: number; moved: boolean }>({
+    x: 0,
+    y: 0,
+    moved: false,
+  });
 
   const instruments = useMemo(() => INSTRUMENT_PLUGINS.map((p) => p.meta), []);
 
@@ -62,6 +67,19 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
       return playback.sourceId === `${id}:${drumsMode ? 'drums' : 'solo'}`;
     }
     return playback.sourceId?.startsWith(`${id}:`) ?? false;
+  };
+
+  const isInstrumentPaused = (id: InstrumentId) =>
+    playback.isPaused &&
+    playback.sourceKind === 'instrument' &&
+    (playback.sourceId?.startsWith(`${id}:`) ?? false);
+
+  const isInstrumentLoading = (id: InstrumentId, drumsMode?: boolean) => {
+    if (!playback.loadingSourceId || playback.sourceKind !== 'instrument') return false;
+    if (typeof drumsMode === 'boolean') {
+      return playback.loadingSourceId === `${id}:${drumsMode ? 'drums' : 'solo'}`;
+    }
+    return playback.loadingSourceId.startsWith(`${id}:`);
   };
 
   // Chunk instruments into visual rows so the full-width detail drawer opens right under the clicked row
@@ -150,18 +168,44 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
                 {row.map((inst) => {
                   const isExpanded = expandedId === inst.id;
                   const isPlayingThis = isInstrumentPlaying(inst.id);
+                  const isPausedThis = isInstrumentPaused(inst.id);
+                  const isLoadingThis = isInstrumentLoading(inst.id);
 
                   return (
                     <article
                       key={inst.id}
-                      onClick={() => toggleExpand(inst.id)}
+                      onTouchStart={(e) => {
+                        const t = e.touches[0];
+                        if (t) {
+                          touchDragRef.current = { x: t.clientX, y: t.clientY, moved: false };
+                        }
+                      }}
+                      onTouchMove={(e) => {
+                        const t = e.touches[0];
+                        if (!t) return;
+                        const dx = Math.abs(t.clientX - touchDragRef.current.x);
+                        const dy = Math.abs(t.clientY - touchDragRef.current.y);
+                        if (dx > 8 || dy > 8) {
+                          touchDragRef.current.moved = true;
+                        }
+                      }}
+                      onClick={() => {
+                        if (touchDragRef.current.moved) {
+                          touchDragRef.current.moved = false;
+                          return;
+                        }
+                        toggleExpand(inst.id);
+                      }}
                       className="studio-card p-5 flex flex-col justify-between gap-4 theme-transition cursor-pointer hover:bg-[#1B1F28]"
                       style={{
-                        borderColor: isPlayingThis
-                          ? 'rgba(16, 185, 129, 0.55)'
-                          : isExpanded
-                            ? 'rgba(16, 185, 129, 0.42)'
-                            : 'rgba(255, 255, 255, 0.06)',
+                        borderColor:
+                          isPlayingThis || isLoadingThis
+                            ? 'rgba(16, 185, 129, 0.55)'
+                            : isExpanded
+                              ? 'rgba(16, 185, 129, 0.42)'
+                              : isPausedThis
+                                ? 'rgba(16, 185, 129, 0.28)'
+                                : 'rgba(255, 255, 255, 0.06)',
                       }}
                     >
                       <div className="space-y-3.5">
@@ -215,13 +259,18 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
                             void playInstrumentDemo(inst.id, withDrums);
                           }}
                           className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-[12px] font-medium cursor-pointer ${
-                            isPlayingThis ? 'btn-studio-active' : 'btn-studio'
+                            isPlayingThis || isLoadingThis ? 'btn-studio-active' : 'btn-studio'
                           }`}
                         >
-                          {isPlayingThis ? (
+                          {isLoadingThis ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>载入采样中…</span>
+                            </>
+                          ) : isPlayingThis ? (
                             <>
                               <Pause className="w-3.5 h-3.5 fill-current" />
-                              <span>停止试听</span>
+                              <span>暂停试听</span>
                             </>
                           ) : (
                             <>
@@ -313,34 +362,48 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
                           type="button"
                           onClick={() => void playInstrumentDemo(expandedItem.id, false)}
                           className={`inline-flex items-center gap-2 py-2 px-4 rounded-xl text-[12px] font-medium cursor-pointer ${
-                            isInstrumentPlaying(expandedItem.id, false)
+                            isInstrumentPlaying(expandedItem.id, false) ||
+                            isInstrumentLoading(expandedItem.id, false)
                               ? 'btn-studio-active'
                               : 'btn-studio'
                           }`}
                         >
-                          {isInstrumentPlaying(expandedItem.id, false) ? (
+                          {isInstrumentLoading(expandedItem.id, false) ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : isInstrumentPlaying(expandedItem.id, false) ? (
                             <Pause className="w-3.5 h-3.5 fill-current" />
                           ) : (
                             <Play className="w-3.5 h-3.5 fill-current" />
                           )}
-                          <span>单音色对比试听</span>
+                          <span>
+                            {isInstrumentLoading(expandedItem.id, false)
+                              ? '载入采样中…'
+                              : '单音色对比试听'}
+                          </span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => void playInstrumentDemo(expandedItem.id, true)}
                           className={`inline-flex items-center gap-2 py-2 px-4 rounded-xl text-[12px] font-medium cursor-pointer ${
-                            isInstrumentPlaying(expandedItem.id, true)
+                            isInstrumentPlaying(expandedItem.id, true) ||
+                            isInstrumentLoading(expandedItem.id, true)
                               ? 'btn-studio-active'
                               : 'btn-studio'
                           }`}
                         >
-                          {isInstrumentPlaying(expandedItem.id, true) ? (
+                          {isInstrumentLoading(expandedItem.id, true) ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : isInstrumentPlaying(expandedItem.id, true) ? (
                             <Pause className="w-3.5 h-3.5 fill-current" />
                           ) : (
                             <Play className="w-3.5 h-3.5 fill-current" />
                           )}
-                          <span>带鼓点对比试听</span>
+                          <span>
+                            {isInstrumentLoading(expandedItem.id, true)
+                              ? '载入采样中…'
+                              : '带鼓点对比试听'}
+                          </span>
                         </button>
                       </div>
                     </div>

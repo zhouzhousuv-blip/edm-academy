@@ -44,7 +44,7 @@ class MasterBusManager {
         release: 0.15,
       });
 
-      this.limiter = new Tone.Limiter(-1);
+      this.limiter = new Tone.Limiter(-1.5);
       this.meter = new Tone.Meter({ normalRange: true, smoothing: 0.72 });
       this.fft = new Tone.FFT(64);
 

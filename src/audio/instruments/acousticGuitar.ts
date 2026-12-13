@@ -33,38 +33,45 @@ export const acousticGuitarPlugin: InstrumentPlugin = {
   async buildRig({ sidechainBus, params, isCancelled }) {
     const disposables: Array<{ dispose?: () => void; stop?: () => void }> = [];
 
-    const reverb = new Tone.Reverb({ decay: 1.6, wet: params.reverbWet }).connect(
+    const reverb = new Tone.Reverb({ decay: 1.5, wet: params.reverbWet }).connect(
       sidechainBus.input
     );
     const chorus = new Tone.Chorus({
       frequency: 1.2,
       delayTime: 2.2,
-      depth: 0.16,
-      wet: Math.min(0.45, params.spread / 120),
+      depth: 0.14,
+      wet: Math.min(0.4, params.spread / 120),
     })
       .start()
       .connect(reverb);
     const bodyEq = new Tone.EQ3({
-      low: 2,
-      mid: -1.5,
-      high: 1,
+      low: 0.5,
+      mid: -2,
+      high: 0.5,
       lowFrequency: 220,
       highFrequency: 4500,
     }).connect(chorus);
+    const highpass = new Tone.Filter({
+      type: 'highpass',
+      frequency: 95,
+      rolloff: -12,
+    }).connect(bodyEq);
     const toneFilter = new Tone.Filter({
       type: 'lowpass',
       frequency: params.cutoffHz,
       rolloff: -12,
-    }).connect(bodyEq);
+    }).connect(highpass);
 
-    disposables.push(toneFilter, bodyEq, chorus, reverb);
+    disposables.push(toneFilter, highpass, bodyEq, chorus, reverb);
 
+    // Guitar MP3 samples peak near -3.4 dBFS; with 5-6 stacked strings + rapid 8th-note strums,
+    // keep generous headroom (-13 dB) and crisp 0.42s release so mobile speakers never clip.
     const sampler = await loadSamplerSafe({
       folder: 'guitar-acoustic',
       urls: this.sampleConfig!.urls,
-      attack: 0.003,
-      release: 0.9,
-      volume: -3,
+      attack: 0.004,
+      release: 0.42,
+      volume: -13,
     });
 
     if (isCancelled()) {
@@ -84,10 +91,10 @@ export const acousticGuitarPlugin: InstrumentPlugin = {
       // 6-voice PluckSynth pool mimicking a 6-string acoustic guitar
       for (let i = 0; i < 6; i++) {
         const s = new Tone.PluckSynth({
-          attackNoise: 1.3,
-          dampening: 3400,
-          resonance: 0.96,
-          volume: -8,
+          attackNoise: 0.85,
+          dampening: 3200,
+          resonance: 0.92,
+          volume: -13,
         }).connect(toneFilter);
         pluckPool.push(s);
         disposables.push(s);
@@ -104,12 +111,12 @@ export const acousticGuitarPlugin: InstrumentPlugin = {
     ];
 
     const strumPattern: Array<{ beat: string; down: boolean; vel: number; dur: string; spreadMs: number }> = [
-      { beat: '0:0', down: true, vel: 0.88, dur: '4n', spreadMs: 22 },
-      { beat: '1:0', down: true, vel: 0.72, dur: '8n', spreadMs: 19 },
-      { beat: '1:2', down: false, vel: 0.68, dur: '8n', spreadMs: 20 },
-      { beat: '2:2', down: false, vel: 0.82, dur: '8n.', spreadMs: 24 },
-      { beat: '3:0', down: true, vel: 0.78, dur: '8n', spreadMs: 18 },
-      { beat: '3:2', down: false, vel: 0.66, dur: '8n', spreadMs: 21 },
+      { beat: '0:0', down: true, vel: 0.66, dur: '4n', spreadMs: 22 },
+      { beat: '1:0', down: true, vel: 0.56, dur: '8n', spreadMs: 19 },
+      { beat: '1:2', down: false, vel: 0.52, dur: '8n', spreadMs: 20 },
+      { beat: '2:2', down: false, vel: 0.62, dur: '8n.', spreadMs: 24 },
+      { beat: '3:0', down: true, vel: 0.58, dur: '8n', spreadMs: 18 },
+      { beat: '3:2', down: false, vel: 0.5, dur: '8n', spreadMs: 21 },
     ];
 
     const events: Array<{
@@ -139,7 +146,7 @@ export const acousticGuitarPlugin: InstrumentPlugin = {
       ordered.forEach((note, idx) => {
         // 18ms - 25ms staggered trigger per string
         const noteTime = time + idx * v.spreadSec;
-        const noteVel = Math.max(0.45, Math.min(0.95, v.vel - idx * 0.03));
+        const noteVel = Math.max(0.32, Math.min(0.72, v.vel - idx * 0.03));
         if (sampler) {
           sampler.triggerAttackRelease(note, v.dur, noteTime, noteVel);
         } else if (pluckPool.length > 0) {
@@ -155,16 +162,16 @@ export const acousticGuitarPlugin: InstrumentPlugin = {
       toneFilter.frequency.rampTo(Math.max(400, Math.min(12000, next.cutoffHz)), 0.04);
       reverb.wet.rampTo(Math.max(0, Math.min(0.85, next.reverbWet)), 0.04);
       const spreadNorm = Math.max(0, Math.min(1, next.spread / 80));
-      chorus.depth = 0.06 + spreadNorm * 0.45;
-      chorus.wet.rampTo(spreadNorm * 0.5, 0.04);
+      chorus.depth = 0.06 + spreadNorm * 0.4;
+      chorus.wet.rampTo(spreadNorm * 0.45, 0.04);
       sidechainBus.setDepth(next.sidechainDepth);
 
       if (sampler) {
-        sampler.release = 0.25 + next.attackDecay * 1.4;
+        sampler.release = 0.18 + next.attackDecay * 0.78;
       }
       if (pluckPool.length > 0) {
         const damp = Math.max(1200, Math.min(7000, next.cutoffHz * 0.7));
-        const res = Math.min(0.985, 0.88 + next.attackDecay * 0.09);
+        const res = Math.min(0.95, 0.85 + next.attackDecay * 0.08);
         pluckPool.forEach((p) => {
           p.dampening = damp;
           p.resonance = res;

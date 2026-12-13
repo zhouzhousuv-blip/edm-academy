@@ -3,6 +3,7 @@ import { GENRE_MAP } from '../data/genres';
 import { GenreId, InstrumentId } from '../types/edm';
 import { audioEngine } from './audioEngine';
 import { createSessionBus, fadeOutAndDisposeSession, SidechainBus } from './masterBus';
+import { isFolderDecoded, SAMPLE_PACK_MANIFEST } from './sampleCache';
 import {
   createStudioGuitar,
   createStudioKick,
@@ -47,6 +48,19 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
     requestToken !== genreRequestToken || audioEngine.getStopGeneration() !== stopGen;
 
   const genre = GENRE_MAP[genreId];
+  const needsPiano = genreId === 'cold-epic' || genreId === 'sunny-anthemic';
+  const needsGuitar = genreId === 'sunny-anthemic' || genreId === 'tropical-sun';
+  const needsDecodeWait =
+    (needsPiano && !isFolderDecoded('piano', SAMPLE_PACK_MANIFEST.piano)) ||
+    (needsGuitar && !isFolderDecoded('guitar-acoustic', SAMPLE_PACK_MANIFEST['guitar-acoustic']));
+  if (needsDecodeWait) {
+    audioEngine.setLoadingSession(
+      'genre',
+      genreId,
+      `${genre.name}（${genre.demoBpm} BPM）`,
+      `${genre.englishName} · 正在解码原声采样…`
+    );
+  }
   const bpm = genre.demoBpm;
   const barSec = (60 / bpm) * 4;
   const loopDurationSec = barSec * 4;

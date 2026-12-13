@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
+import { prefetchAllSampleBytes } from './audio/sampleCache';
 import { Sidebar } from './components/layout/Sidebar';
 import { StickyAudioBar } from './components/layout/StickyAudioBar';
 import { GenreAtlasModule } from './components/modules/GenreAtlasModule';
@@ -26,6 +27,15 @@ export default function App() {
   // Subscribe to global singleton audio engine
   useEffect(() => {
     return audioEngine.subscribe(setPlayback);
+  }, []);
+
+  // Silently prefetch localized acoustic samples (~720KB total) after first paint
+  // so Piano / Acoustic Guitar / Orchestral Strings start immediately on first tap
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      prefetchAllSampleBytes();
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, []);
 
   return (

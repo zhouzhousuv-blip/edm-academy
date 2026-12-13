@@ -57,7 +57,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
           <img
             src={`${import.meta.env.BASE_URL}logo-horizontal.svg`}
             alt="熊厅"
-            className="h-12 w-auto select-none"
+            width={104}
+            height={48}
+            className="w-[104px] h-12 block select-none"
             draggable={false}
           />
           <p className="mt-2.5 text-[11px] font-medium tracking-wide text-[#9AA3B2] leading-snug">
@@ -103,15 +105,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
       </aside>
 
       {/* Mobile / Compact Top Sticky Behance-Style Underline Navigation */}
-      <header className="lg:hidden sticky top-0 z-30 bg-[#14171E]/95 backdrop-blur-md border-b border-white/[0.06]">
-        <div className="px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between gap-3">
+      {/* Solid bg without backdrop-blur avoids iOS Safari sticky compositing blank-paint bug;
+          explicit SVG width/height prevents WebKit flex intrinsic-width collapse/overflow. */}
+      <header className="lg:hidden sticky top-0 z-30 bg-[#14171E] border-b border-white/[0.06] overflow-x-clip">
+        <div className="px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between gap-3 min-h-[48px]">
           <img
             src={`${import.meta.env.BASE_URL}logo-horizontal.svg`}
             alt="熊厅"
-            className="h-9 w-auto shrink-0 select-none"
+            width={78}
+            height={36}
+            className="w-[78px] h-9 shrink-0 block select-none"
             draggable={false}
           />
-          <span className="text-[11px] font-medium text-[#9AA3B2] truncate">
+          <span className="min-w-0 text-right text-[11px] font-medium text-[#9AA3B2] truncate">
             拆解好听的秘密，gó gó gò！
           </span>
         </div>

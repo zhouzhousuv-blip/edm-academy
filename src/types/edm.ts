@@ -98,6 +98,7 @@ export type AudioSourceKind =
 export interface PlaybackState {
   isPlaying: boolean;
   isPaused: boolean;
+  loadingSourceId: string | null;
   sourceKind: AudioSourceKind;
   sourceId: string | null;
   title: string;

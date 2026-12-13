@@ -1,5 +1,6 @@
 import * as Tone from 'tone';
 import { INSTRUMENT_MAP } from '../../data/instruments';
+import { detectDeviceCapability } from '../../utils/deviceCapability';
 import { InstrumentPlugin, InstrumentTuningParams, loadSamplerSafe } from './types';
 
 export const orchestralStringsPlugin: InstrumentPlugin = {
@@ -32,15 +33,17 @@ export const orchestralStringsPlugin: InstrumentPlugin = {
   },
   async buildRig({ sidechainBus, params, isCancelled }) {
     const disposables: Array<{ dispose?: () => void; stop?: () => void }> = [];
+    const { isMobile } = detectDeviceCapability();
 
-    const hallReverb = new Tone.Reverb({ decay: 4.5, wet: params.reverbWet }).connect(
-      sidechainBus.input
-    );
+    const hallReverb = new Tone.Reverb({
+      decay: isMobile ? 2.6 : 4.5,
+      wet: params.reverbWet,
+    }).connect(sidechainBus.input);
     const chorus = new Tone.Chorus({
       frequency: 1.2,
       delayTime: 3.0,
       depth: 0.4,
-      wet: 0.48,
+      wet: 0.44,
     })
       .start()
       .connect(hallReverb);
@@ -48,20 +51,26 @@ export const orchestralStringsPlugin: InstrumentPlugin = {
       frequency: 4.5,
       depth: 0.06,
     }).connect(chorus);
+    const highpass = new Tone.Filter({
+      type: 'highpass',
+      frequency: 65,
+      rolloff: -12,
+    }).connect(vibrato);
     const warmFilter = new Tone.Filter({
       type: 'lowpass',
       frequency: params.cutoffHz,
       rolloff: -12,
-    }).connect(vibrato);
+    }).connect(highpass);
 
-    disposables.push(warmFilter, vibrato, chorus, hallReverb);
+    disposables.push(warmFilter, highpass, vibrato, chorus, hallReverb);
 
+    // Violin samples average -14.5 dBFS; leave clean headroom (-12 dB) for 7-note cinematic chords
     const sampler = await loadSamplerSafe({
       folder: 'violin',
       urls: this.sampleConfig!.urls,
       attack: params.attackDecay,
-      release: 1.5,
-      volume: -6,
+      release: 1.35,
+      volume: -12,
     });
 
     if (isCancelled()) {
