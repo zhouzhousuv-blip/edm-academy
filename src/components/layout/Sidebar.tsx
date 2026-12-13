@@ -11,39 +11,33 @@ import { NavTabId } from '../../types/edm';
 interface NavItem {
   id: NavTabId;
   label: string;
-  shortDesc: string;
   icon: React.FC<{ className?: string }>;
 }
 
-export const NAV_ITEMS: NavItem[] = [
+const NAV_ITEMS: NavItem[] = [
   {
     id: 'genres',
     label: '流派图谱',
-    shortDesc: '5 大电音情绪 Demo',
     icon: Compass,
   },
   {
     id: 'instruments',
     label: '乐器百科',
-    shortDesc: '7 种核心声音图鉴',
     icon: Piano,
   },
   {
     id: 'lab',
     label: '互动实验室',
-    shortDesc: '开关听懂 Drop 逻辑',
     icon: Sliders,
   },
   {
     id: 'analyzer',
     label: '歌曲分析',
-    shortDesc: '上传 / 链接 / 边放边录',
     icon: AudioWaveform,
   },
   {
     id: 'prompts',
     label: 'AI提示词',
-    shortDesc: 'Suno 纯音乐配方',
     icon: Sparkles,
   },
 ];
@@ -57,19 +51,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
   return (
     <>
       {/* Desktop Fixed Left Sidebar (220px) */}
-      <aside className="hidden lg:flex fixed top-0 left-0 bottom-0 w-[220px] flex-col bg-[#14171E] border-r border-white/[0.06] z-30 pb-24">
+      <aside className="hidden lg:flex fixed top-0 left-0 bottom-0 w-[220px] flex-col bg-[#14171E] border-r border-white/[0.06] z-30 pb-[68px]">
         {/* Brand Header */}
-        <div className="px-5 py-4 border-b border-white/[0.06] flex items-center">
+        <div className="px-5 pt-7 pb-6">
           <img
             src={`${import.meta.env.BASE_URL}logo-horizontal.svg`}
             alt="熊厅"
             className="h-12 w-auto select-none"
             draggable={false}
           />
+          <p className="mt-2.5 text-[11px] font-medium tracking-wide text-[#9AA3B2] leading-snug">
+            拆解好听的秘密，gó gó gò！
+          </p>
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="主导航">
+        <nav className="flex-1 px-3 py-2 space-y-1.5 overflow-y-auto" aria-label="主导航">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -78,54 +75,45 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`group relative w-full text-left flex items-center gap-3 px-3.5 py-2.5 rounded-lg theme-transition cursor-pointer ${
+                className={`group w-full text-left flex items-center gap-3 px-2 py-2.5 rounded-lg theme-transition cursor-pointer ${
                   isActive
                     ? 'text-[#10B981] font-semibold'
-                    : 'text-[#9AA3B2] hover:text-[#E8ECF2]'
+                    : 'text-[#9AA3B2] hover:text-white'
                 }`}
               >
-                {/* Minimal left indicator bar matching Behance underline language */}
-                <span
-                  aria-hidden="true"
-                  className={`absolute left-0 top-2.5 bottom-2.5 w-[2px] rounded-full bg-[#10B981] transition-opacity duration-200 ${
-                    isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                  }`}
-                />
                 <Icon
                   className={`w-[17px] h-[17px] shrink-0 theme-transition ${
                     isActive
                       ? 'text-[#10B981]'
-                      : 'text-[#6E7788] group-hover:text-[#10B981]'
+                      : 'text-[#6E7788] group-hover:text-white'
                   }`}
                 />
-                <div className="min-w-0">
-                  <div className="text-[13px] leading-snug truncate">{item.label}</div>
-                  <div className="text-[11px] font-normal text-[#9AA3B2]/70 truncate mt-0.5">
-                    {item.shortDesc}
-                  </div>
-                </div>
+                <span className="text-[14px] leading-snug truncate">{item.label}</span>
               </button>
             );
           })}
         </nav>
 
         {/* Minimal Studio Footer Note */}
-        <div className="px-4 py-4 border-t border-white/[0.06]">
-          <div className="text-[11px] text-[#9AA3B2]/80 leading-relaxed">
+        <div className="px-5 pt-2 pb-4">
+          <p className="text-[11px] text-[#9AA3B2]/80 leading-relaxed">
             零乐理互动学习 · 全站音频由 Tone.js 本地实时合成
-          </div>
+          </p>
         </div>
       </aside>
 
       {/* Mobile / Compact Top Sticky Behance-Style Underline Navigation */}
       <header className="lg:hidden sticky top-0 z-30 bg-[#14171E]/95 backdrop-blur-md border-b border-white/[0.06]">
-        <div className="px-4 sm:px-6 pt-3 pb-1 flex items-center">
+        <div className="px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between gap-3">
           <img
             src={`${import.meta.env.BASE_URL}logo-horizontal.svg`}
             alt="熊厅"
-            className="h-9 w-auto select-none"
+            className="h-9 w-auto shrink-0 select-none"
             draggable={false}
           />
+          <span className="text-[11px] font-medium text-[#9AA3B2] truncate">
+            拆解好听的秘密，gó gó gò！
+          </span>
         </div>
 
         <nav className="flex items-center gap-6 px-4 sm:px-6 overflow-x-auto" aria-label="主导航">

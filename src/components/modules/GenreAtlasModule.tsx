@@ -32,8 +32,8 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
         </p>
       </div>
 
-      {/* 5 Genre Cards Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      {/* 5 Genre Cards Grid: 2x2 from md (768px) upward; each card adapts its inner specs via @container */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
         {GENRES.map((genre) => {
           const isThisSession =
             playback.sourceKind === 'genre' && playback.sourceId === genre.id;
@@ -43,7 +43,7 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
           return (
             <article
               key={genre.id}
-              className="studio-card p-6 flex flex-col justify-between gap-5 theme-transition"
+              className="@container studio-card p-5 sm:p-6 flex flex-col justify-between gap-5 theme-transition"
               style={{
                 borderColor: isThisPlaying
                   ? 'rgba(16, 185, 129, 0.55)'
@@ -104,23 +104,23 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
                   ))}
                 </div>
 
-                {/* Specs Row: 2-col side-by-side on mobile (BPM + Scale), Reference full width; 3-col on sm+ */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 pt-1">
+                {/* Specs Row: 2-col standard cells when card content < 460px (mobile & medium 2x2), 3-col on wide desktop cards; never col-span-2 */}
+                <div className="grid grid-cols-2 @[460px]:grid-cols-3 gap-2.5 @[460px]:gap-3 pt-1">
                   <div className="p-3 rounded-xl bg-[#0F1115]/70 border border-white/[0.05]">
                     <div className="text-[11px] text-[#9AA3B2]">BPM 速度区间</div>
-                    <div className="text-[13px] sm:text-[14px] font-semibold text-[#E8ECF2] mt-1 tabular-nums">
+                    <div className="text-[13px] @[460px]:text-[14px] font-semibold text-[#E8ECF2] mt-1 tabular-nums">
                       {genre.bpmRange}
                     </div>
                   </div>
 
                   <div className="p-3 rounded-xl bg-[#0F1115]/70 border border-white/[0.05]">
                     <div className="text-[11px] text-[#9AA3B2]">调式情绪色彩</div>
-                    <div className="text-[12px] sm:text-[13px] font-medium text-[#E8ECF2] mt-1 leading-snug">
+                    <div className="text-[12px] @[460px]:text-[13px] font-medium text-[#E8ECF2] mt-1 leading-snug">
                       {genre.scaleColor}
                     </div>
                   </div>
 
-                  <div className="col-span-2 sm:col-span-1 p-3 rounded-xl bg-[#0F1115]/70 border border-white/[0.05]">
+                  <div className="p-3 rounded-xl bg-[#0F1115]/70 border border-white/[0.05]">
                     <div className="text-[11px] text-[#9AA3B2]">代表艺人 / 曲目参考</div>
                     <div className="text-[12px] text-[#E8ECF2] mt-1 space-y-0.5 leading-snug">
                       {genre.references.map((ref) => (
