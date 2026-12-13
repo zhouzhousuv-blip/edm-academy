@@ -37,11 +37,11 @@ edm-academy/
 │       ├── instruments/
 │       │   └── InstrumentIllustrations.tsx   # 7 张原创内联 SVG 矢量乐器插画
 │       └── modules/
-│           ├── GenreAtlasModule.tsx          # 栏目一：高燃流派图谱
-│           ├── InstrumentEncyclopediaModule.tsx # 栏目二：电音乐器与音色百科
-│           ├── LabModule.tsx                 # 栏目三：术语开关与高潮拆解实验室
-│           ├── SongAnalyzerModule.tsx        # 栏目四：上传歌曲智能分析仪
-│           └── PromptBuilderModule.tsx       # 栏目五：AI 音乐提示词积木
+│           ├── GenreAtlasModule.tsx          # 栏目一：流派图谱
+│           ├── InstrumentEncyclopediaModule.tsx # 栏目二：乐器百科
+│           ├── LabModule.tsx                 # 栏目三：互动实验室
+│           ├── SongAnalyzerModule.tsx        # 栏目四：歌曲分析
+│           └── PromptBuilderModule.tsx       # 栏目五：AI提示词
 ```
 
 ## 快速启动

@@ -43,20 +43,20 @@ function encodeWavFromAudioBuffer(buffer: AudioBuffer): ArrayBuffer {
   return arrayBuffer;
 }
 
-export async function synthesizeSampleEdmWavFile(): Promise<File> {
-  const bpm = 128;
-  const beat = 60 / bpm; // 0.46875s
-  const durationSec = beat * 64; // 16 bars = 30.0s!
-  // 0..8 beats (0..3.75s): quiet intro? Let's do:
-  // Bars 1-4 (0..7.5s): Quiet Piano Intro
-  // Bars 5-8 (7.5..14.53s): Build-up snare roll + riser
-  // 14.53..15.0s: Pre-Drop Pause
-  // Bars 9-16 (15.0..30.0s): Full 128 BPM Sidechained Supersaw + Kick Drop!
+export async function synthesizeSampleEdmWavFile(
+  variant: 'edm128' | 'future140' = 'edm128'
+): Promise<File> {
+  const isVariantB = variant === 'future140';
+  const bpm = isVariantB ? 140 : 128;
+  const beat = 60 / bpm;
+  const totalBeats = isVariantB ? 64 : 64;
+  const durationSec = beat * totalBeats; // 30.0s (128 BPM) or 27.43s (140 BPM)
   const sampleRate = 22050;
   const offline = new OfflineAudioContext(1, Math.ceil(durationSec * sampleRate), sampleRate);
 
   const master = offline.createGain();
-  master.gain.value = 0.85;
+  // Slightly different loudness on variant B so A/B Loudness Auto-Leveling is audibly demonstrable
+  master.gain.value = isVariantB ? 0.58 : 0.85;
   master.connect(offline.destination);
 
   // Helper: schedule simple piano note
@@ -222,7 +222,10 @@ export async function synthesizeSampleEdmWavFile(): Promise<File> {
 
   const rendered = await offline.startRendering();
   const wavBytes = encodeWavFromAudioBuffer(rendered);
-  return new File([wavBytes], 'Academy_Demo_128BPM_Melodic_EDM.wav', {
+  const filename = isVariantB
+    ? 'Academy_Demo_140BPM_Future_Bass.wav'
+    : 'Academy_Demo_128BPM_Melodic_EDM.wav';
+  return new File([wavBytes], filename, {
     type: 'audio/wav',
   });
 }

@@ -1,6 +1,15 @@
 import * as Tone from 'tone';
 import { ClimaxStageDef, ClimaxStageId, InstrumentId, LabSwitchesState } from '../types/edm';
 import { audioEngine } from './audioEngine';
+import { createSessionBus, fadeOutAndDisposeSession, SidechainBus } from './masterBus';
+import {
+  createStudioKick,
+  createStudioPiano,
+  createStudioSnare,
+  createStudioSubBass,
+  createStudioSupersawStack,
+  DisposableLike,
+} from './soundFactories';
 
 function getLabSwitchInstruments(s: LabSwitchesState): InstrumentId[] {
   const list: InstrumentId[] = [];
@@ -61,21 +70,6 @@ export const CLIMAX_STAGES: ClimaxStageDef[] = [
   },
 ];
 
-function disposeNodes(nodes: Array<{ dispose?: () => void; stop?: () => void }>) {
-  for (const node of nodes) {
-    try {
-      node.stop?.();
-    } catch {
-      // ignore
-    }
-    try {
-      node.dispose?.();
-    } catch {
-      // ignore
-    }
-  }
-}
-
 // Mutable live switches state for real-time toggling without restarting audio
 let liveSwitches: LabSwitchesState = {
   kick: true,
@@ -85,26 +79,35 @@ let liveSwitches: LabSwitchesState = {
   riser: false,
 };
 
-let activeLabGainRefs: {
+let activeLabRefs: {
   kickGain?: Tone.Gain;
   supersawGain?: Tone.Gain;
   snareGain?: Tone.Gain;
   riserGain?: Tone.Gain;
+  sidechainBus?: SidechainBus;
 } = {};
+
+let labRequestToken = 0;
+
+function smoothSwitchGain(gainNode: Tone.Gain | undefined, target: number, rampSec = 0.04) {
+  if (!gainNode) return;
+  const now = Tone.immediate();
+  const rawParam = (gainNode.gain as unknown as { _param?: AudioParam })._param;
+  const cur =
+    rawParam && Number.isFinite(rawParam.value) ? rawParam.value : gainNode.gain.value;
+  gainNode.gain.cancelScheduledValues(0);
+  gainNode.gain.setValueAtTime(cur, now);
+  gainNode.gain.linearRampToValueAtTime(target, now + rampSec);
+}
 
 export function updateLabSwitchesLive(next: LabSwitchesState) {
   liveSwitches = { ...next };
-  if (activeLabGainRefs.kickGain) {
-    activeLabGainRefs.kickGain.gain.rampTo(next.kick ? 1 : 0, 0.04);
-  }
-  if (activeLabGainRefs.supersawGain) {
-    activeLabGainRefs.supersawGain.gain.rampTo(next.supersaw ? 1 : 0, 0.05);
-  }
-  if (activeLabGainRefs.snareGain) {
-    activeLabGainRefs.snareGain.gain.rampTo(next.snareRoll ? 1 : 0, 0.04);
-  }
-  if (activeLabGainRefs.riserGain) {
-    activeLabGainRefs.riserGain.gain.rampTo(next.riser ? 1 : 0, 0.06);
+  smoothSwitchGain(activeLabRefs.kickGain, next.kick ? 1 : 0, 0.035);
+  smoothSwitchGain(activeLabRefs.supersawGain, next.supersaw ? 1 : 0, 0.045);
+  smoothSwitchGain(activeLabRefs.snareGain, next.snareRoll ? 1 : 0, 0.035);
+  smoothSwitchGain(activeLabRefs.riserGain, next.riser ? 1 : 0, 0.05);
+  if (activeLabRefs.sidechainBus) {
+    activeLabRefs.sidechainBus.setDepth(next.sidechain ? 0.86 : 0);
   }
   if (audioEngine.getState().sourceKind === 'lab-switches') {
     audioEngine.updateActiveInstruments(getLabSwitchInstruments(next));
@@ -123,8 +126,15 @@ export async function toggleLabSwitchesPlayback(initialState: LabSwitchesState):
     return;
   }
 
-  const master = await audioEngine.ensureStarted();
+  labRequestToken++;
+
+  await audioEngine.ensureStarted();
   audioEngine.stopAll(false);
+
+  const requestToken = ++labRequestToken;
+  const stopGen = audioEngine.getStopGeneration();
+  const isCancelled = () =>
+    requestToken !== labRequestToken || audioEngine.getStopGeneration() !== stopGen;
 
   const bpm = 128;
   const loopDurationSec = (60 / bpm) * 4 * 4; // 4 bars = 7.5s
@@ -134,112 +144,139 @@ export async function toggleLabSwitchesPlayback(initialState: LabSwitchesState):
   transport.loopStart = 0;
   transport.loopEnd = '4m';
 
-  const disposables: Array<{ dispose?: () => void; stop?: () => void }> = [];
+  const sessionBus = createSessionBus();
+  const sidechainBus = new SidechainBus(sessionBus, {
+    depth: liveSwitches.sidechain ? 0.86 : 0,
+    releaseSec: 0.24,
+  });
 
-  const kickGain = new Tone.Gain(liveSwitches.kick ? 1 : 0).connect(master);
-  const sidechainBus = new Tone.Gain(1).connect(master);
-  const supersawGain = new Tone.Gain(liveSwitches.supersaw ? 1 : 0).connect(sidechainBus);
-  const snareGain = new Tone.Gain(liveSwitches.snareRoll ? 1 : 0).connect(master);
-  const riserGain = new Tone.Gain(liveSwitches.riser ? 1 : 0).connect(master);
+  const kickGain = new Tone.Gain(liveSwitches.kick ? 1 : 0).connect(sessionBus);
+  const supersawGain = new Tone.Gain(liveSwitches.supersaw ? 1 : 0).connect(sidechainBus.input);
+  const snareGain = new Tone.Gain(liveSwitches.snareRoll ? 1 : 0).connect(sessionBus);
+  const riserGain = new Tone.Gain(liveSwitches.riser ? 1 : 0).connect(sessionBus);
 
-  activeLabGainRefs = { kickGain, supersawGain, snareGain, riserGain };
+  const disposables: DisposableLike[] = [
+    sidechainBus,
+    kickGain,
+    supersawGain,
+    snareGain,
+    riserGain,
+  ];
 
-  const reverb = new Tone.Reverb({ decay: 2.3, wet: 0.3 }).connect(sidechainBus);
-
-  // Subtle constant warm chord bed so user always hears reference harmony
-  const warmPad = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: 'triangle' },
-    envelope: { attack: 0.05, decay: 0.4, sustain: 0.65, release: 0.5 },
-    volume: -17,
-  }).connect(reverb);
-
-  // 1. Kick
-  const kick = new Tone.MembraneSynth({
-    pitchDecay: 0.045,
-    octaves: 6,
-    envelope: { attack: 0.001, decay: 0.32, sustain: 0.01, release: 0.22 },
-    volume: -2,
-  }).connect(kickGain);
-
-  // 2. Supersaw Lead + Chords
-  const sawFilter = new Tone.Filter(4800, 'lowpass').connect(supersawGain);
-  const supersaw = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: 'fatsawtooth', count: 6, spread: 32 },
-    envelope: { attack: 0.01, decay: 0.2, sustain: 0.82, release: 0.28 },
-    volume: -10,
-  }).connect(sawFilter);
-
-  // 3. Snare Roll
-  const snareFilter = new Tone.Filter(1900, 'highpass').connect(snareGain);
-  const snareNoise = new Tone.NoiseSynth({
-    noise: { type: 'white' },
-    envelope: { attack: 0.001, decay: 0.08, sustain: 0, release: 0.04 },
+  // Warm localized Salamander Grand Piano harmony bed so user always hears studio-grade chords
+  const pianoBed = await createStudioPiano(sidechainBus.input, {
+    cutoffHz: 2500,
+    reverbDecay: 3.4,
+    reverbWet: 0.42,
     volume: -9,
-  }).connect(snareFilter);
-  const snareBody = new Tone.MembraneSynth({
-    pitchDecay: 0.02,
-    octaves: 1.5,
-    envelope: { attack: 0.001, decay: 0.07, sustain: 0, release: 0.04 },
-    volume: -11,
-  }).connect(snareGain);
+    isCancelled,
+  });
+  disposables.push(...pianoBed.disposables);
+  if (isCancelled()) {
+    fadeOutAndDisposeSession(sessionBus, disposables, 0.02);
+    return;
+  }
 
-  // 4. White Noise Riser
-  const riserFilter = new Tone.Filter(300, 'bandpass').connect(riserGain);
-  riserFilter.Q.value = 1.8;
+  activeLabRefs = { kickGain, supersawGain, snareGain, riserGain, sidechainBus };
+
+  // 1. Pro Transient Kick + subtle Triangle Sub pulse
+  const kick = createStudioKick(kickGain, { volume: -2, decay: 0.3 });
+  const kickSub = createStudioSubBass(sidechainBus.input, { cutoffHz: 180, volume: -9 });
+  const kickSubGate = new Tone.Gain(liveSwitches.kick ? 1 : 0);
+  // Route kickSub cleanly through kickGain so muting Kick mutes low-end pulse together
+  kickSub.synth.disconnect();
+  const kickSubLp = new Tone.Filter({ type: 'lowpass', frequency: 180, rolloff: -12 }).connect(
+    kickGain
+  );
+  kickSub.synth.connect(kickSubLp);
+
+  // 2. Pro Dual-Layer 7-Voice Supersaw Stack
+  const supersaw = createStudioSupersawStack(supersawGain, {
+    cutoffHz: 6200,
+    spread: 45,
+    reverbDecay: 3.0,
+    reverbWet: 0.3,
+    volume: -10,
+    subLayerVolume: -13,
+  });
+
+  // 3. Pro Roll Snare (Membrane 190Hz + Bandpass 1500-4500Hz Noise)
+  const snareReverb = new Tone.Reverb({ decay: 1.6, wet: 0.25 }).connect(snareGain);
+  const snare = createStudioSnare(snareReverb, { volume: -9 });
+
+  // 4. Pro White Noise Riser (Resonant Bandpass Q=2.8 sweeping 220 -> 9500Hz + Reverb)
+  const riserReverb = new Tone.Reverb({ decay: 2.4, wet: 0.32 }).connect(riserGain);
+  const riserFilter = new Tone.Filter({ type: 'bandpass', frequency: 220, Q: 2.8 }).connect(
+    riserReverb
+  );
   const riserNoise = new Tone.Noise('white').connect(riserFilter);
   riserNoise.volume.value = -10;
   riserNoise.start();
 
   disposables.push(
-    kickGain,
-    sidechainBus,
-    supersawGain,
-    snareGain,
-    riserGain,
-    reverb,
-    warmPad,
-    kick,
-    sawFilter,
-    supersaw,
-    snareFilter,
-    snareNoise,
-    snareBody,
+    ...kick.disposables,
+    ...kickSub.disposables,
+    kickSubGate,
+    kickSubLp,
+    ...supersaw.disposables,
+    ...snare.disposables,
+    snareReverb,
+    riserReverb,
     riserFilter,
     riserNoise
   );
 
-  // Quarter-note Kick + Live Sidechain pump!
+  // Quarter-note Kick + Live Sidechain pump via unified SidechainBus
   const beatLoop = new Tone.Loop((time) => {
-    kick.triggerAttackRelease('C1', '8n', time);
-    sidechainBus.gain.cancelScheduledValues(time);
-    if (liveSwitches.sidechain) {
-      sidechainBus.gain.setValueAtTime(0.14, time);
-      sidechainBus.gain.exponentialRampToValueAtTime(1, time + 0.28);
-    } else {
-      sidechainBus.gain.setValueAtTime(1, time);
-    }
+    kick.trigger(time, 'C1', '8n', 1);
+    sidechainBus.trigger(time);
   }, '4n').start(0);
 
-  // Riser sweep resets every 4 bars
+  // Riser sweep resets cleanly every 4 bars (220Hz -> 9500Hz)
   const riserLoop = new Tone.Loop((time) => {
     riserFilter.frequency.cancelScheduledValues(time);
-    riserFilter.frequency.setValueAtTime(280, time);
-    riserFilter.frequency.exponentialRampToValueAtTime(7600, time + loopDurationSec * 0.94);
+    riserFilter.frequency.setValueAtTime(220, time);
+    riserFilter.frequency.exponentialRampToValueAtTime(9500, time + loopDurationSec * 0.94);
   }, '4m').start(0);
 
   // Chord progression (Am - F - C - G)
   const chords = [
-    { time: '0:0:0', pad: ['A3', 'C4', 'E4'], saw: ['A3', 'E4', 'A4', 'C5', 'E5'] },
-    { time: '1:0:0', pad: ['F3', 'A3', 'C4'], saw: ['F3', 'C4', 'F4', 'A4', 'C5'] },
-    { time: '2:0:0', pad: ['C4', 'E4', 'G4'], saw: ['C4', 'G4', 'C5', 'E5', 'G5'] },
-    { time: '3:0:0', pad: ['G3', 'B3', 'D4'], saw: ['G3', 'D4', 'G4', 'B4', 'D5'] },
+    {
+      time: '0:0:0',
+      piano: ['A3', 'C4', 'E4'],
+      saw: ['A3', 'E4', 'A4', 'C5', 'E5'],
+      lowSaw: 'A2',
+      sub: 'A1',
+    },
+    {
+      time: '1:0:0',
+      piano: ['F3', 'A3', 'C4'],
+      saw: ['F3', 'C4', 'F4', 'A4', 'C5'],
+      lowSaw: 'F2',
+      sub: 'F1',
+    },
+    {
+      time: '2:0:0',
+      piano: ['C4', 'E4', 'G4'],
+      saw: ['C4', 'G4', 'C5', 'E5', 'G5'],
+      lowSaw: 'C3',
+      sub: 'C2',
+    },
+    {
+      time: '3:0:0',
+      piano: ['G3', 'B3', 'D4'],
+      saw: ['G3', 'D4', 'G4', 'B4', 'D5'],
+      lowSaw: 'G2',
+      sub: 'G1',
+    },
   ];
   const chordPart = new Tone.Part((time, v) => {
-    warmPad.triggerAttackRelease(v.pad, '1m', time);
-    supersaw.triggerAttackRelease(v.saw, '2n.', time);
+    pianoBed.trigger(v.piano, '1m', time, 0.72);
+    supersaw.triggerChord(v.saw, v.lowSaw, '2n.', time, 0.78);
+    kickSub.synth.triggerAttackRelease(v.sub, '2n.', time, 0.78);
   }, chords).start(0);
 
-  // Snare roll pattern across 4 bars (progressively denser)
+  // Accelerating snare roll pattern across 4 bars (2n -> 4n -> 8n -> 16n)
   const rollEvents = [
     '0:0:0', '0:2:0',
     '1:0:0', '1:1:0', '1:2:0', '1:3:0',
@@ -249,10 +286,12 @@ export async function toggleLabSwitchesPlayback(initialState: LabSwitchesState):
     '3:2:0', '3:2:1', '3:2:2', '3:2:3',
     '3:3:0', '3:3:1', '3:3:2', '3:3:3',
   ];
-  const snarePart = new Tone.Part((time, v) => {
-    snareNoise.triggerAttackRelease('32n', time);
-    snareBody.triggerAttackRelease(185 + v.idx * 8, '32n', time);
-  }, rollEvents.map((t, i) => ({ time: t, idx: i }))).start(0);
+  const snarePart = new Tone.Part(
+    (time, v) => {
+      snare.trigger(time, 190 + v.idx * 7, Math.min(1, 0.52 + v.idx * 0.016));
+    },
+    rollEvents.map((t, i) => ({ time: t, idx: i }))
+  ).start(0);
 
   disposables.push(beatLoop, riserLoop, chordPart, snarePart);
 
@@ -261,7 +300,7 @@ export async function toggleLabSwitchesPlayback(initialState: LabSwitchesState):
   audioEngine.registerSession({
     sourceKind: 'lab-switches',
     sourceId: 'term-switches',
-    title: '术语开关实验室 · 实时混音循环',
+    title: '互动实验室 · 实时混音循环',
     subtitle: '点击下方 5 个开关，边听边感受每个元素的作用',
     bpm,
     durationSec: loopDurationSec,
@@ -269,8 +308,8 @@ export async function toggleLabSwitchesPlayback(initialState: LabSwitchesState):
     instruments: getLabSwitchInstruments(liveSwitches),
     canTogglePause: true,
     onStop: () => {
-      activeLabGainRefs = {};
-      disposeNodes(disposables);
+      activeLabRefs = {};
+      fadeOutAndDisposeSession(sessionBus, disposables, 0.05);
     },
   });
 }
@@ -289,14 +328,18 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
     return;
   }
 
-  const master = await audioEngine.ensureStarted();
+  labRequestToken++;
+
+  await audioEngine.ensureStarted();
   audioEngine.stopAll(false);
 
+  const requestToken = ++labRequestToken;
+  const stopGen = audioEngine.getStopGeneration();
+  const isCancelled = () =>
+    requestToken !== labRequestToken || audioEngine.getStopGeneration() !== stopGen;
+
   // 120 BPM => 1 beat = 0.5s, 1 bar = 2.0s, 8 bars = EXACTLY 16.0 seconds!
-  // Intro: 0..4s (bars 0-2)
-  // Build-up: 4..7.5s (bars 2-3.75)
-  // Pause: 7.5..8.0s (last beat of bar 3 = 0.5s dramatic half-beat/beat silence)
-  // Drop: 8..16s (bars 4-8)
+  // Intro: 0..4s | Build-up: 4..7.5s | Pause: 7.5..8.0s | Drop: 8..16s
   const bpm = 120;
   const stageDef = mode === 'full' ? null : CLIMAX_STAGES.find((s) => s.id === mode)!;
   const loopStartSec = stageDef ? stageDef.startSec : 0;
@@ -309,108 +352,107 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
   transport.loopEnd = loopEndSec;
   transport.seconds = loopStartSec;
 
-  const disposables: Array<{ dispose?: () => void; stop?: () => void }> = [];
+  const sessionBus = createSessionBus();
+  const sidechainBus = new SidechainBus(sessionBus, { depth: 0.84, releaseSec: 0.22 });
+  const disposables: DisposableLike[] = [sidechainBus];
 
-  const duckBus = new Tone.Gain(1).connect(master);
-  const reverb = new Tone.Reverb({ decay: 3.0, wet: 0.36 }).connect(duckBus);
+  // Localized Salamander Grand Piano for Intro & Build-up chords
+  const piano = await createStudioPiano(sidechainBus.input, {
+    cutoffHz: 2600,
+    reverbDecay: 4.8,
+    reverbWet: 0.52,
+    volume: -4,
+    isCancelled,
+  });
+  disposables.push(...piano.disposables);
+  if (isCancelled()) {
+    fadeOutAndDisposeSession(sessionBus, disposables, 0.02);
+    return;
+  }
 
-  const piano = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: 'triangle' },
-    envelope: { attack: 0.008, decay: 1.1, sustain: 0.15, release: 1.2 },
-    volume: -8,
-  }).connect(reverb);
-
-  const kick = new Tone.MembraneSynth({
-    pitchDecay: 0.045,
-    octaves: 6,
-    envelope: { attack: 0.001, decay: 0.32, sustain: 0.01, release: 0.22 },
-    volume: -2,
-  }).connect(master);
-
-  const sub = new Tone.MonoSynth({
-    oscillator: { type: 'sine' },
-    envelope: { attack: 0.015, decay: 0.1, sustain: 0.88, release: 0.15 },
-    volume: -6,
-  }).connect(duckBus);
-
-  const sawFilter = new Tone.Filter(5000, 'lowpass').connect(reverb);
-  const supersaw = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: 'fatsawtooth', count: 6, spread: 34 },
-    envelope: { attack: 0.012, decay: 0.22, sustain: 0.78, release: 0.25 },
+  // Pro Drop Kit & Melodic Stack
+  const kick = createStudioKick(sessionBus, { volume: -1, decay: 0.32, octaves: 6.5 });
+  const sub = createStudioSubBass(sidechainBus.input, { cutoffHz: 180, volume: -5 });
+  const supersaw = createStudioSupersawStack(sidechainBus.input, {
+    cutoffHz: 6600,
+    spread: 45,
+    reverbDecay: 3.2,
+    reverbWet: 0.32,
     volume: -10,
-  }).connect(sawFilter);
+    subLayerVolume: -13,
+  });
 
-  const clapFilter = new Tone.Filter(2000, 'bandpass').connect(master);
+  const clapFilter = new Tone.Filter({ type: 'bandpass', frequency: 2000, Q: 1.1 }).connect(
+    sessionBus
+  );
   const clap = new Tone.NoiseSynth({
     noise: { type: 'white' },
     envelope: { attack: 0.001, decay: 0.12, sustain: 0, release: 0.05 },
     volume: -11,
   }).connect(clapFilter);
 
-  const hat = new Tone.MetalSynth({
-    envelope: { attack: 0.001, decay: 0.05, release: 0.02 },
-    volume: -21,
-  }).connect(master);
-
-  // Build-up Snare & Riser
-  const snareFilter = new Tone.Filter(2100, 'highpass').connect(master);
-  const snareNoise = new Tone.NoiseSynth({
+  const hatHp = new Tone.Filter(7200, 'highpass').connect(sessionBus);
+  const hat = new Tone.NoiseSynth({
     noise: { type: 'white' },
-    envelope: { attack: 0.001, decay: 0.08, sustain: 0, release: 0.03 },
-    volume: -9,
-  }).connect(snareFilter);
-  const snareTone = new Tone.MembraneSynth({
-    pitchDecay: 0.02,
-    octaves: 1.5,
-    envelope: { attack: 0.001, decay: 0.07, sustain: 0, release: 0.03 },
-    volume: -10,
-  }).connect(master);
+    envelope: { attack: 0.001, decay: 0.055, sustain: 0, release: 0.025 },
+    volume: -18,
+  }).connect(hatHp);
 
-  const riserFilter = new Tone.Filter(280, 'bandpass').connect(master);
-  riserFilter.Q.value = 1.6;
+  // Build-up Pro Snare Roll + Resonant Q=2.8 White Noise Riser + 2-Octave Pitch Riser
+  const riserReverb = new Tone.Reverb({ decay: 2.5, wet: 0.35 }).connect(sessionBus);
+  const snare = createStudioSnare(riserReverb, { volume: -9 });
+
+  const riserFilter = new Tone.Filter({ type: 'bandpass', frequency: 220, Q: 2.8 }).connect(
+    riserReverb
+  );
   const riserNoise = new Tone.Noise('white').connect(riserFilter);
   riserNoise.volume.value = -24;
 
-  // Tiny chime breath for the Pause moment so looping Pause alone still gives tactile feedback
+  const pitchRiser = new Tone.Synth({
+    oscillator: { type: 'sawtooth' },
+    envelope: { attack: 0.12, decay: 0.1, sustain: 0.85, release: 0.05 },
+    volume: -18,
+  }).connect(riserReverb);
+
+  // Delicate chime breath for the Pause vacuum moment
+  const pauseReverb = new Tone.Reverb({ decay: 2.0, wet: 0.45 }).connect(sessionBus);
   const pauseAir = new Tone.Synth({
     oscillator: { type: 'sine' },
     envelope: { attack: 0.01, decay: 0.18, sustain: 0, release: 0.15 },
     volume: -20,
-  }).connect(reverb);
+  }).connect(pauseReverb);
 
   disposables.push(
-    duckBus,
-    reverb,
-    piano,
-    kick,
-    sub,
-    sawFilter,
-    supersaw,
+    ...kick.disposables,
+    ...sub.disposables,
+    ...supersaw.disposables,
     clapFilter,
     clap,
+    hatHp,
     hat,
-    snareFilter,
-    snareNoise,
-    snareTone,
+    riserReverb,
+    ...snare.disposables,
     riserFilter,
     riserNoise,
+    pitchRiser,
+    pauseReverb,
     pauseAir
   );
 
   // === STAGE 1: INTRO (0.0s - 4.0s) ===
-  const introNotes: Array<[number, string | string[], string]> = [
-    [0.0, ['A3', 'E4', 'A4'], '2n'],
-    [0.5, 'C5', '4n'],
-    [1.0, 'E5', '4n'],
-    [1.5, 'D5', '4n'],
-    [2.0, ['F3', 'C4', 'F4'], '2n'],
-    [2.5, 'A4', '4n'],
-    [3.0, 'C5', '4n'],
-    [3.5, 'B4', '4n'],
+  const introNotes: Array<[number, string | string[], string, number]> = [
+    [0.0, ['A2', 'E3', 'A3', 'E4'], '2n', 0.74],
+    [0.5, 'C5', '4n', 0.8],
+    [1.0, 'E5', '4n', 0.84],
+    [1.5, 'D5', '4n', 0.72],
+    [2.0, ['F2', 'C3', 'F3', 'C4'], '2n', 0.74],
+    [2.5, 'A4', '4n', 0.78],
+    [3.0, 'C5', '4n', 0.84],
+    [3.5, 'B4', '4n', 0.7],
   ];
-  introNotes.forEach(([sec, note, dur]) => {
+  introNotes.forEach(([sec, note, dur, vel]) => {
     transport.schedule((time) => {
-      piano.triggerAttackRelease(note, dur, time);
+      piano.trigger(note, dur, time, vel);
     }, sec);
   });
 
@@ -422,12 +464,11 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
   ];
   buildupSnares.forEach((sec, idx) => {
     transport.schedule((time) => {
-      snareNoise.triggerAttackRelease('32n', time);
-      snareTone.triggerAttackRelease(180 + idx * 20, '32n', time);
+      snare.trigger(time, 190 + idx * 18, Math.min(1, 0.58 + idx * 0.036));
     }, sec);
   });
 
-  // Rising white noise sweep during 4.0s -> 7.48s
+  // Resonant white noise sweep (220Hz -> 9500Hz) + 2-octave pitch riser during 4.0s -> 7.45s
   transport.schedule((time) => {
     try {
       riserNoise.start(time);
@@ -435,23 +476,31 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
       // already started on loop
     }
     riserFilter.frequency.cancelScheduledValues(time);
-    riserFilter.frequency.setValueAtTime(280, time);
-    riserFilter.frequency.exponentialRampToValueAtTime(8400, time + 3.45);
+    riserFilter.frequency.setValueAtTime(220, time);
+    riserFilter.frequency.exponentialRampToValueAtTime(9500, time + 3.45);
     riserNoise.volume.cancelScheduledValues(time);
-    riserNoise.volume.setValueAtTime(-24, time);
+    riserNoise.volume.setValueAtTime(-22, time);
     riserNoise.volume.linearRampToValueAtTime(-6, time + 3.45);
+
+    pitchRiser.triggerAttack('C3', time);
+    pitchRiser.frequency.cancelScheduledValues(time);
+    pitchRiser.frequency.setValueAtTime(Tone.Frequency('C3').toFrequency(), time);
+    pitchRiser.frequency.exponentialRampToValueAtTime(
+      Tone.Frequency('C5').toFrequency(),
+      time + 3.45
+    );
   }, 4.0);
 
-  // Rising piano octave push during Build-up
-  const buildupChords: Array<[number, string[]]> = [
-    [4.0, ['C4', 'G4', 'C5']],
-    [5.0, ['D4', 'A4', 'D5']],
-    [6.0, ['E4', 'B4', 'E5']],
-    [7.0, ['E4', 'G#4', 'B4', 'E5']],
+  // Ascending Salamander Piano tension chords during Build-up
+  const buildupChords: Array<[number, string[], number]> = [
+    [4.0, ['C4', 'G4', 'C5'], 0.78],
+    [5.0, ['D4', 'A4', 'D5'], 0.82],
+    [6.0, ['E4', 'B4', 'E5'], 0.86],
+    [7.0, ['E4', 'G#4', 'B4', 'E5'], 0.9],
   ];
-  buildupChords.forEach(([sec, chord]) => {
+  buildupChords.forEach(([sec, chord, vel]) => {
     transport.schedule((time) => {
-      piano.triggerAttackRelease(chord, '4n', time);
+      piano.trigger(chord, '4n', time, vel);
     }, sec);
   });
 
@@ -462,27 +511,26 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
     } catch {
       // ignore
     }
-    // Subtle vacuum drop chime on 7.5s then pure silence!
+    try {
+      pitchRiser.triggerRelease(time);
+    } catch {
+      // ignore
+    }
     pauseAir.triggerAttackRelease('E6', '16n', time);
   }, 7.5);
 
   // === STAGE 4: DROP (8.0s - 16.0s) ===
-  // 16 quarter-note kicks from 8.0s to 15.5s (every 0.5s)
   for (let i = 0; i < 16; i++) {
     const sec = 8.0 + i * 0.5;
     transport.schedule((time) => {
-      kick.triggerAttackRelease('C1', '8n', time);
-      duckBus.gain.cancelScheduledValues(time);
-      duckBus.gain.setValueAtTime(0.16, time);
-      duckBus.gain.exponentialRampToValueAtTime(1, time + 0.25);
+      kick.trigger(time, 'C1', '8n', 1);
+      sidechainBus.trigger(time);
     }, sec);
 
-    // Offbeat hat
     transport.schedule((time) => {
-      hat.triggerAttackRelease('C6', '32n', time);
+      hat.triggerAttackRelease('32n', time);
     }, sec + 0.25);
 
-    // Clap on beats 2 & 4
     if (i % 2 === 1) {
       transport.schedule((time) => {
         clap.triggerAttackRelease('16n', time);
@@ -491,16 +539,16 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
   }
 
   // Drop chords & bass (Am - F - C - G, 2s each)
-  const dropProg: Array<[number, string[], string]> = [
-    [8.0, ['A3', 'E4', 'A4', 'C5', 'E5'], 'A1'],
-    [10.0, ['F3', 'C4', 'F4', 'A4', 'C5'], 'F1'],
-    [12.0, ['C4', 'G4', 'C5', 'E5', 'G5'], 'C2'],
-    [14.0, ['G3', 'D4', 'G4', 'B4', 'D5'], 'G1'],
+  const dropProg: Array<[number, string[], string, string]> = [
+    [8.0, ['A3', 'E4', 'A4', 'C5', 'E5'], 'A2', 'A1'],
+    [10.0, ['F3', 'C4', 'F4', 'A4', 'C5'], 'F2', 'F1'],
+    [12.0, ['C4', 'G4', 'C5', 'E5', 'G5'], 'C3', 'C2'],
+    [14.0, ['G3', 'D4', 'G4', 'B4', 'D5'], 'G2', 'G1'],
   ];
-  dropProg.forEach(([sec, chord, bass]) => {
+  dropProg.forEach(([sec, chord, lowSaw, bass]) => {
     transport.schedule((time) => {
-      supersaw.triggerAttackRelease(chord, '1m', time);
-      sub.triggerAttackRelease(bass, '2n.', time);
+      supersaw.triggerChord(chord, lowSaw, '1m', time, 0.74);
+      sub.synth.triggerAttackRelease(bass, '2n.', time, 0.92);
     }, sec);
   });
 
@@ -523,7 +571,7 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
   ];
   dropMelody.forEach(([sec, note, dur]) => {
     transport.schedule((time) => {
-      supersaw.triggerAttackRelease(note, dur, time);
+      supersaw.triggerLead(note, dur, time, 0.92);
     }, sec);
   });
 
@@ -556,7 +604,7 @@ export async function playClimaxBreakdown(mode: 'full' | ClimaxStageId): Promise
       return ((s % 16) + 16) % 16;
     },
     onStop: () => {
-      disposeNodes(disposables);
+      fadeOutAndDisposeSession(sessionBus, disposables, 0.05);
     },
   });
 }

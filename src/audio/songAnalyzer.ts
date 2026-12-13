@@ -222,88 +222,330 @@ function computeThreeBandSpectrum(mono: Float32Array, sampleRate: number) {
 }
 
 /**
- * Segment track into Intro/Breakdown, Build-up, and Drop regions from smoothed RMS curve.
+ * Compute per-bin high-frequency brightness / spectral centroid curve (normalized 0..1)
+ * aligned with the 320-bin RMS curve to accurately detect Build-up sweeps & snare risers.
  */
-function detectSegments(rmsCurve: number[], durationSec: number): SongSegment[] {
-  const n = rmsCurve.length;
-  if (n === 0 || durationSec <= 0) return [];
+function computeBinBrightnessCurve(
+  mono: Float32Array,
+  sampleRate: number,
+  numBins: number
+): number[] {
+  const fftSize = 512;
+  const samplesPerBin = Math.max(1, Math.floor(mono.length / numBins));
+  const hzPerBin = sampleRate / fftSize;
+  const highStartBin = Math.max(2, Math.floor(2200 / hzPerBin));
+  const maxBin = Math.min((fftSize >> 1) - 1, Math.floor(14000 / hzPerBin));
 
-  // Smooth RMS curve
-  const smooth = new Array<number>(n).fill(0);
-  const radius = Math.max(2, Math.floor(n / 64));
+  const frame = new Float32Array(fftSize);
+  const rawBrightness = new Array<number>(numBins).fill(0);
+  let maxVal = 1e-6;
+
+  for (let b = 0; b < numBins; b++) {
+    const center = Math.floor((b + 0.5) * samplesPerBin);
+    const start = Math.max(0, Math.min(mono.length - fftSize, center - (fftSize >> 1)));
+    if (start + fftSize > mono.length) {
+      rawBrightness[b] = b > 0 ? rawBrightness[b - 1] : 0;
+      continue;
+    }
+    frame.set(mono.subarray(start, start + fftSize));
+    const mags = fftMagnitude(frame);
+
+    let totalMag = 1e-9;
+    let weightedFreq = 0;
+    let highMag = 0;
+    for (let k = 1; k <= maxBin; k++) {
+      const m = mags[k];
+      totalMag += m;
+      weightedFreq += m * k * hzPerBin;
+      if (k >= highStartBin) {
+        highMag += m;
+      }
+    }
+    const centroidNorm = Math.min(1, weightedFreq / totalMag / 6500);
+    const highRatio = highMag / totalMag;
+    const score = centroidNorm * 0.55 + highRatio * 0.45;
+    rawBrightness[b] = score;
+    if (score > maxVal) maxVal = score;
+  }
+
+  return rawBrightness.map((v) => Math.min(1, v / maxVal));
+}
+
+function smoothSeries(values: number[], radius: number): number[] {
+  const n = values.length;
+  const out = new Array<number>(n).fill(0);
   for (let i = 0; i < n; i++) {
     let sum = 0;
     let cnt = 0;
     for (let k = i - radius; k <= i + radius; k++) {
       if (k >= 0 && k < n) {
-        sum += rmsCurve[k];
+        sum += values[k];
         cnt++;
       }
     }
-    smooth[i] = sum / cnt;
+    out[i] = sum / Math.max(1, cnt);
   }
+  return out;
+}
 
-  const sorted = [...smooth].sort((a, b) => a - b);
+/**
+ * Upgraded Segment Detection:
+ * 1. Smooth RMS & spectral brightness curves.
+ * 2. Detect Drop zones & bridge any energy dip between two Drops shorter than 8 seconds.
+ * 3. Dynamically scan 6–16s backwards before each Drop, checking BOTH rising RMS slope
+ *    AND rising high-frequency spectral centroid/brightness (sweeps/risers).
+ *    If no genuine climb exists, do NOT force-label a Build-up.
+ * 4. Merge any standalone segment shorter than 6 seconds into its most reasonable neighbor
+ *    so continuous Drops / Intro sections are never over-fragmented.
+ */
+function detectSegments(
+  rmsCurve: number[],
+  brightnessCurve: number[],
+  durationSec: number
+): SongSegment[] {
+  const n = rmsCurve.length;
+  if (n === 0 || durationSec <= 0) return [];
+
+  const secPerBin = durationSec / n;
+  const radius = Math.max(2, Math.floor(n / 60));
+  const smoothRms = smoothSeries(rmsCurve, radius);
+  const smoothBright = smoothSeries(brightnessCurve, radius);
+
+  // Adaptive Drop threshold from smoothed RMS distribution
+  const sorted = [...smoothRms].sort((a, b) => a - b);
   const p85 = sorted[Math.floor(n * 0.85)] || 0.7;
-  const p45 = sorted[Math.floor(n * 0.45)] || 0.3;
-  const dropThresh = Math.max(0.54, p45 + (p85 - p45) * 0.58);
+  const p40 = sorted[Math.floor(n * 0.4)] || 0.28;
+  const dropThresh = Math.max(0.52, p40 + (p85 - p40) * 0.56);
 
-  const rawTypes: SongSegmentType[] = new Array(n).fill('intro-breakdown');
-
-  // 1. Mark Drops
+  const isDrop = new Array<boolean>(n).fill(false);
   for (let i = 0; i < n; i++) {
-    if (smooth[i] >= dropThresh) {
-      rawTypes[i] = 'drop';
+    if (smoothRms[i] >= dropThresh) {
+      isDrop[i] = true;
     }
   }
 
-  // 2. Mark Build-ups: rising slopes immediately preceding a Drop or noticeable ramps
-  const lookAhead = Math.max(4, Math.floor((4.5 / durationSec) * n));
-  for (let i = 0; i < n; i++) {
-    if (rawTypes[i] === 'drop') continue;
-    const aheadIdx = Math.min(n - 1, i + lookAhead);
-    const slope = smooth[aheadIdx] - smooth[i];
-    const entersDrop = rawTypes[aheadIdx] === 'drop';
-    if ((entersDrop && slope > 0.08) || (slope > 0.22 && smooth[i] > 0.16)) {
-      rawTypes[i] = 'buildup';
-    }
-  }
+  // Thresholds: honor 8s drop-gap bridge and 6s min segment length (gracefully scaled only for ultra-short < 20s clips)
+  const minDropGapSec = durationSec >= 22 ? 8.0 : Math.max(2.5, durationSec * 0.3);
+  const minSegSec = durationSec >= 22 ? 6.0 : Math.max(2.0, durationSec * 0.2);
 
-  // 3. Group contiguous regions
-  const rawSegments: Array<{ type: SongSegmentType; startIdx: number; endIdx: number }> = [];
-  let curType = rawTypes[0];
-  let curStart = 0;
-  for (let i = 1; i < n; i++) {
-    if (rawTypes[i] !== curType) {
-      rawSegments.push({ type: curType, startIdx: curStart, endIdx: i });
-      curType = rawTypes[i];
-      curStart = i;
-    }
-  }
-  rawSegments.push({ type: curType, startIdx: curStart, endIdx: n });
-
-  // 4. Merge tiny noisy fragments (< 2.0s or < 4% of track)
-  const minBins = Math.max(3, Math.floor((Math.min(2.2, durationSec * 0.06) / durationSec) * n));
-  const merged: Array<{ type: SongSegmentType; startIdx: number; endIdx: number }> = [];
-  for (const seg of rawSegments) {
-    if (merged.length > 0 && seg.endIdx - seg.startIdx < minBins) {
-      merged[merged.length - 1].endIdx = seg.endIdx;
-    } else if (merged.length > 0 && merged[merged.length - 1].type === seg.type) {
-      merged[merged.length - 1].endIdx = seg.endIdx;
+  // Step 1: Bridge short energy dips (< 8s) between two Drop regions so cohesive Drops stay whole
+  const minDropGapBins = Math.round(minDropGapSec / secPerBin);
+  let i = 0;
+  while (i < n) {
+    if (!isDrop[i]) {
+      const gapStart = i;
+      while (i < n && !isDrop[i]) i++;
+      const gapEnd = i;
+      const touchesLeftDrop = gapStart > 0 && isDrop[gapStart - 1];
+      const touchesRightDrop = gapEnd < n && isDrop[gapEnd];
+      if (touchesLeftDrop && touchesRightDrop && gapEnd - gapStart < minDropGapBins) {
+        for (let k = gapStart; k < gapEnd; k++) {
+          isDrop[k] = true;
+        }
+      }
     } else {
-      merged.push({ ...seg });
+      i++;
     }
   }
 
-  // Re-merge any newly adjacent same-type segments
-  const finalMerged: Array<{ type: SongSegmentType; startIdx: number; endIdx: number }> = [];
-  for (const seg of merged) {
-    if (finalMerged.length > 0 && finalMerged[finalMerged.length - 1].type === seg.type) {
-      finalMerged[finalMerged.length - 1].endIdx = seg.endIdx;
+  // Remove isolated tiny false-positive Drop spikes shorter than 60% of minSegSec before Build-up scan
+  const minDropCoreBins = Math.max(3, Math.round((minSegSec * 0.65) / secPerBin));
+  i = 0;
+  while (i < n) {
+    if (isDrop[i]) {
+      const start = i;
+      while (i < n && isDrop[i]) i++;
+      if (i - start < minDropCoreBins) {
+        for (let k = start; k < i; k++) isDrop[k] = false;
+      }
     } else {
-      finalMerged.push({ ...seg });
+      i++;
     }
   }
+
+  // Collect Drop intervals
+  const dropIntervals: Array<{ start: number; end: number }> = [];
+  i = 0;
+  while (i < n) {
+    if (isDrop[i]) {
+      const start = i;
+      while (i < n && isDrop[i]) i++;
+      dropIntervals.push({ start, end: i });
+    } else {
+      i++;
+    }
+  }
+
+  const rawTypes: SongSegmentType[] = isDrop.map((d) => (d ? 'drop' : 'intro-breakdown'));
+
+  // Step 2: Dynamically detect genuine Build-up segments by scanning 6–16s backwards before each Drop
+  const scanMinSec = durationSec >= 22 ? 6.0 : Math.max(2.5, durationSec * 0.16);
+  const scanMaxSec = durationSec >= 22 ? 16.0 : Math.max(5.5, durationSec * 0.36);
+
+  dropIntervals.forEach((drop, dIdx) => {
+    const prevDropEnd = dIdx > 0 ? dropIntervals[dIdx - 1].end : 0;
+    const availableSec = (drop.start - prevDropEnd) * secPerBin;
+    if (availableSec < scanMinSec) return;
+
+    const minLookbackBins = Math.max(3, Math.round(scanMinSec / secPerBin));
+    const maxLookbackBins = Math.min(
+      drop.start - prevDropEnd,
+      Math.round(scanMaxSec / secPerBin)
+    );
+
+    const endRefIdx = Math.max(prevDropEnd, drop.start - 1);
+    const endRms = smoothRms[endRefIdx];
+    const endBright = smoothBright[endRefIdx];
+
+    let bestStart = -1;
+    let bestScore = 0;
+
+    for (let len = minLookbackBins; len <= maxLookbackBins; len++) {
+      const s = drop.start - len;
+      if (s < prevDropEnd) break;
+
+      const startRms = smoothRms[s];
+      const startBright = smoothBright[s];
+      const rmsRise = endRms - startRms;
+      const brightRise = endBright - startBright;
+
+      // Measure fraction of progressive upward trend across 4 sub-quarters of candidate window
+      const q1 = smoothRms[s + Math.floor(len * 0.25)];
+      const q2 = smoothRms[s + Math.floor(len * 0.5)];
+      const q3 = smoothRms[s + Math.floor(len * 0.75)];
+      let monoSteps = 0;
+      if (q1 >= startRms - 0.02) monoSteps++;
+      if (q2 >= q1 - 0.02) monoSteps++;
+      if (q3 >= q2 - 0.02) monoSteps++;
+      if (endRms >= q3 - 0.02) monoSteps++;
+
+      // Must demonstrate genuine upward energy climb + spectral centroid/brightness sweep (no forced fake build-ups)
+      const hasSpectralSweep = brightRise >= 0.045;
+      const hasStrongRamp = rmsRise >= 0.16 && brightRise >= 0.01;
+      const isGenuineBuildup =
+        rmsRise >= 0.075 && monoSteps >= 3 && (hasSpectralSweep || hasStrongRamp);
+
+      if (isGenuineBuildup) {
+        const score = rmsRise * 1.4 + Math.max(0, brightRise) * 1.25 + monoSteps * 0.04;
+        if (score > bestScore) {
+          bestScore = score;
+          bestStart = s;
+        }
+      }
+    }
+
+    if (bestStart >= prevDropEnd && bestStart < drop.start) {
+      for (let k = bestStart; k < drop.start; k++) {
+        rawTypes[k] = 'buildup';
+      }
+    }
+  });
+
+  // Step 3: Group contiguous runs
+  type Run = { type: SongSegmentType; startIdx: number; endIdx: number };
+  const buildRuns = (types: SongSegmentType[]): Run[] => {
+    const out: Run[] = [];
+    let curType = types[0];
+    let curStart = 0;
+    for (let k = 1; k < types.length; k++) {
+      if (types[k] !== curType) {
+        out.push({ type: curType, startIdx: curStart, endIdx: k });
+        curType = types[k];
+        curStart = k;
+      }
+    }
+    out.push({ type: curType, startIdx: curStart, endIdx: types.length });
+    return out;
+  };
+
+  const avgRmsOf = (r: Run) => {
+    let s = 0;
+    for (let k = r.startIdx; k < r.endIdx; k++) s += smoothRms[k];
+    return s / Math.max(1, r.endIdx - r.startIdx);
+  };
+
+  const mergeAdjacentSame = (runs: Run[]): Run[] => {
+    const out: Run[] = [];
+    for (const r of runs) {
+      if (out.length > 0 && out[out.length - 1].type === r.type) {
+        out[out.length - 1].endIdx = r.endIdx;
+      } else {
+        out.push({ ...r });
+      }
+    }
+    return out;
+  };
+
+  let runs = mergeAdjacentSame(buildRuns(rawTypes));
+
+  // Step 4: Iteratively merge any standalone fragment shorter than minSegSec (6s) into its best neighbor
+  const minSegBins = Math.max(3, Math.round(minSegSec / secPerBin));
+  let changed = true;
+  let guard = 0;
+  while (changed && runs.length > 1 && guard < 40) {
+    changed = false;
+    guard++;
+    // Find the shortest fragment below minSegBins
+    let shortestIdx = -1;
+    let shortestLen = Infinity;
+    for (let idx = 0; idx < runs.length; idx++) {
+      const len = runs[idx].endIdx - runs[idx].startIdx;
+      if (len < minSegBins && len < shortestLen) {
+        shortestLen = len;
+        shortestIdx = idx;
+      }
+    }
+    if (shortestIdx === -1) break;
+
+    const target = runs[shortestIdx];
+    const left = shortestIdx > 0 ? runs[shortestIdx - 1] : null;
+    const right = shortestIdx < runs.length - 1 ? runs[shortestIdx + 1] : null;
+
+    if (left && right) {
+      // If a brief non-drop sits between two drops, merge all into a cohesive Drop
+      if (left.type === 'drop' && right.type === 'drop') {
+        left.endIdx = right.endIdx;
+        runs.splice(shortestIdx, 2);
+      } else {
+        const targetEnergy = avgRmsOf(target);
+        const diffLeft = Math.abs(avgRmsOf(left) - targetEnergy);
+        const diffRight = Math.abs(avgRmsOf(right) - targetEnergy);
+        if (diffLeft <= diffRight) {
+          left.endIdx = target.endIdx;
+        } else {
+          right.startIdx = target.startIdx;
+        }
+        runs.splice(shortestIdx, 1);
+      }
+    } else if (left) {
+      left.endIdx = target.endIdx;
+      runs.splice(shortestIdx, 1);
+    } else if (right) {
+      right.startIdx = target.startIdx;
+      runs.splice(shortestIdx, 1);
+    }
+
+    runs = mergeAdjacentSame(runs);
+    changed = true;
+  }
+
+  // Final drop-gap check after fragment merges (< 8s dip between two Drops)
+  for (let idx = 1; idx < runs.length - 1; idx++) {
+    const prev = runs[idx - 1];
+    const cur = runs[idx];
+    const next = runs[idx + 1];
+    if (
+      prev.type === 'drop' &&
+      next.type === 'drop' &&
+      cur.type !== 'drop' &&
+      (cur.endIdx - cur.startIdx) * secPerBin < minDropGapSec
+    ) {
+      prev.endIdx = next.endIdx;
+      runs.splice(idx, 2);
+      idx = Math.max(0, idx - 1);
+    }
+  }
+  runs = mergeAdjacentSame(runs);
 
   const labelMap: Record<SongSegmentType, string> = {
     'intro-breakdown': '前奏/间奏 Intro/Breakdown',
@@ -311,19 +553,132 @@ function detectSegments(rmsCurve: number[], durationSec: number): SongSegment[] 
     drop: '高潮爆发 Drop',
   };
 
-  return finalMerged.map((seg, idx) => {
+  return runs.map((seg, idx) => {
     let sum = 0;
-    for (let i = seg.startIdx; i < seg.endIdx; i++) sum += rmsCurve[i];
+    for (let k = seg.startIdx; k < seg.endIdx; k++) sum += rmsCurve[k];
     const avgEnergy = sum / Math.max(1, seg.endIdx - seg.startIdx);
+    const isFirst = idx === 0;
+    const isLast = idx === runs.length - 1;
+    let label = labelMap[seg.type];
+    if (seg.type === 'intro-breakdown') {
+      if (isFirst) label = '前奏 Intro';
+      else if (isLast && seg.startIdx > n * 0.72) label = '尾奏 Outro';
+      else label = '间奏 Breakdown';
+    }
     return {
       id: `seg-${idx}`,
       type: seg.type,
-      label: labelMap[seg.type],
+      label,
       startSec: (seg.startIdx / n) * durationSec,
       endSec: (seg.endIdx / n) * durationSec,
       avgEnergy,
     };
   });
+}
+
+/**
+ * Helper to look up concise Chinese segment name for a given playback time.
+ */
+export function getSegmentShortNameAtTime(
+  segments: SongSegment[],
+  timeSec: number
+): string {
+  if (segments.length === 0) return '分析中';
+  const seg =
+    segments.find((s) => timeSec >= s.startSec && timeSec <= s.endSec) ||
+    segments[segments.length - 1];
+  if (seg.type === 'drop') return '高潮 Drop';
+  if (seg.type === 'buildup') return '蓄力 Build-up';
+  if (seg.label.startsWith('前奏')) return '前奏';
+  if (seg.label.startsWith('尾奏')) return '尾奏';
+  return '间奏';
+}
+
+/**
+ * Compute Drop-to-Drop comparison window: [firstDropStart - 4s, firstDropEnd].
+ * Falls back gracefully to the highest-energy 16s slice if no Drop was labeled.
+ */
+export function getDropComparisonWindow(report: SongAnalysisReport): {
+  startSec: number;
+  endSec: number;
+  dropStartSec: number;
+} {
+  const firstDrop = report.segments.find((s) => s.type === 'drop');
+  if (firstDrop) {
+    const startSec = Math.max(0, firstDrop.startSec - 4);
+    const endSec = Math.min(report.durationSec, Math.max(firstDrop.endSec, firstDrop.startSec + 12));
+    return { startSec, endSec, dropStartSec: firstDrop.startSec };
+  }
+  // Fallback: peak RMS window
+  let maxIdx = 0;
+  for (let i = 1; i < report.rmsCurve.length; i++) {
+    if (report.rmsCurve[i] > report.rmsCurve[maxIdx]) maxIdx = i;
+  }
+  const peakSec = (maxIdx / Math.max(1, report.rmsCurve.length)) * report.durationSec;
+  const startSec = Math.max(0, peakSec - 4);
+  const endSec = Math.min(report.durationSec, startSec + 16);
+  return { startSec, endSec, dropStartSec: peakSec };
+}
+
+/**
+ * Auto-generate 3 plain-language Chinese comparison conclusions for A/B dual-track view.
+ */
+export function generateComparisonInsights(
+  a: SongAnalysisReport,
+  b: SongAnalysisReport
+): string[] {
+  // 1. Tempo / BPM comparison
+  const bpmDiff = b.bpm - a.bpm;
+  let tempoLine: string;
+  if (Math.abs(bpmDiff) <= 3) {
+    tempoLine = `节奏步伐几乎一致：曲目 A（${a.bpm} BPM）与曲目 B（${b.bpm} BPM）速度相差仅 ${Math.abs(bpmDiff)} BPM，直接切听可以直接对比编曲密度与音色层次。`;
+  } else {
+    const faster = bpmDiff > 0 ? '曲目 B' : '曲目 A';
+    const slower = bpmDiff > 0 ? '曲目 A' : '曲目 B';
+    tempoLine = `速度推进差异明显：${faster} 比 ${slower} 快了 ${Math.abs(bpmDiff)} BPM（${a.bpm} vs ${b.bpm} BPM），听感上更紧凑急促，而 ${slower} 留白更从容。`;
+  }
+
+  // 2. Low-end / 3-band spectral thickness comparison
+  const lowDiff = b.frequencyBands.low - a.frequencyBands.low;
+  const highDiff = b.frequencyBands.high - a.frequencyBands.high;
+  let eqLine: string;
+  if (Math.abs(lowDiff) >= 5) {
+    const heavier = lowDiff > 0 ? '曲目 B' : '曲目 A';
+    const lighter = lowDiff > 0 ? '曲目 A' : '曲目 B';
+    eqLine = `低频厚薄对比：${heavier} 的底鼓与超低音占比高出 ${Math.abs(lowDiff)}%（${a.frequencyBands.low}% vs ${b.frequencyBands.low}%），胸腔冲击更沉实；${lighter} 则把更多空间留给了中高频旋律。`;
+  } else if (Math.abs(highDiff) >= 5) {
+    const brighter = highDiff > 0 ? '曲目 B' : '曲目 A';
+    eqLine = `三频亮度对比：两首低频地基相近，但 ${brighter} 高频泛音高出 ${Math.abs(highDiff)}%（${a.frequencyBands.high}% vs ${b.frequencyBands.high}%），整体更明亮通透、更有“空气炸裂感”。`;
+  } else {
+    eqLine = `三频配方高度接近：两首歌的低/中/高占比（A ${a.frequencyBands.low}/${a.frequencyBands.mid}/${a.frequencyBands.high}% vs B ${b.frequencyBands.low}/${b.frequencyBands.mid}/${b.frequencyBands.high}%）非常均衡，属于同体系的现代电音混音。`;
+  }
+
+  // 3. Build-up / Drop timing & explosiveness contrast
+  const expDiff = b.explosivenessScore - a.explosivenessScore;
+  const dropAStr = a.firstDropSec !== null ? formatTime(a.firstDropSec) : '未检测到明显 Drop';
+  const dropBStr = b.firstDropSec !== null ? formatTime(b.firstDropSec) : '未检测到明显 Drop';
+  let dropLine: string;
+  if (a.firstDropSec !== null && b.firstDropSec !== null) {
+    const secDiff = Math.round(b.firstDropSec - a.firstDropSec);
+    const earlier = secDiff > 0 ? `曲目 A 更早 ${Math.abs(secDiff)} 秒进高潮` : secDiff < 0 ? `曲目 B 更早 ${Math.abs(secDiff)} 秒进高潮` : '两首首段高潮进点几乎同步';
+    const punchier =
+      Math.abs(expDiff) <= 4
+        ? '两者静动爆发反差旗鼓相当'
+        : expDiff > 0
+          ? `曲目 B 静动反差更狠（高出 ${expDiff} 分）`
+          : `曲目 A 静动反差更狠（高出 ${Math.abs(expDiff)} 分）`;
+    dropLine = `蓄力与高潮落差：${earlier}（A ${dropAStr} vs B ${dropBStr}），且${punchier}——开启上方「高潮对齐对比」一键盲切能一秒听出落差。`;
+  } else {
+    const punchier =
+      Math.abs(expDiff) <= 4
+        ? '两首歌的整体动态起伏接近'
+        : expDiff > 0
+          ? `曲目 B 爆发力评分高出 ${expDiff} 分（${b.explosivenessScore} vs ${a.explosivenessScore}），情绪起落更剧烈`
+          : `曲目 A 爆发力评分高出 ${Math.abs(expDiff)} 分（${a.explosivenessScore} vs ${b.explosivenessScore}），情绪起落更剧烈`;
+    dropLine = `蓄力与高潮落差：${punchier}（A 响度差 ${a.dynamicContrastDb} dB vs B ${b.dynamicContrastDb} dB），适合重点对比前奏到主副歌的推进手法。`;
+  }
+
+  return [tempoLine, eqLine, dropLine];
 }
 
 /**
@@ -434,9 +789,20 @@ export async function analyzeAudioFile(
 
   const bpm = estimateBpm(lowFiltered.data, lowFiltered.sampleRate);
   const frequencyBands = computeThreeBandSpectrum(mono, sampleRate);
-  const segments = detectSegments(rmsCurve, duration);
+  const brightnessCurve = computeBinBrightnessCurve(mono, sampleRate, numBins);
+  const segments = detectSegments(rmsCurve, brightnessCurve, duration);
   const drops = segments.filter((s) => s.type === 'drop');
   const dropCount = drops.length;
+  const firstDropSec = drops.length > 0 ? drops[0].startSec : null;
+
+  // Gated average RMS loudness for A/B loudness auto-leveling (ignore silent tails < 0.006)
+  const activeRmsBins = rawRms.filter((v) => v > 0.006);
+  const avgRmsSq =
+    activeRmsBins.length > 0
+      ? activeRmsBins.reduce((acc, v) => acc + v * v, 0) / activeRmsBins.length
+      : 0.05 * 0.05;
+  const avgRms = Math.max(0.008, Math.sqrt(avgRmsSq));
+  const avgRmsDb = Number((20 * Math.log10(avgRms)).toFixed(1));
 
   // 3. Contrast & Explosiveness Score
   const nonSilentRms = rawRms.filter((v) => v > maxRms * 0.04).sort((a, b) => a - b);
@@ -559,6 +925,9 @@ export async function analyzeAudioFile(
       bpmCategoryNote,
       peaks,
       rmsCurve,
+      avgRms,
+      avgRmsDb,
+      firstDropSec,
       segments,
       dropCount,
       frequencyBands,

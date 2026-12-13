@@ -25,7 +25,7 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#E8ECF2]">
-          高燃旋律电音流派图谱
+          流派图谱
         </h1>
         <p className="text-[14px] text-[#9AA3B2] mt-2 max-w-2xl leading-relaxed">
           直接点击「试听 4 小节 Demo」，用耳朵秒懂 5 种高燃纯电音的速度、调式情绪与经典听感差异。

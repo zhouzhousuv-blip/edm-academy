@@ -145,7 +145,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
       {/* Page Title */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#E8ECF2]">
-          术语开关与高潮拆解实验室
+          互动实验室
         </h1>
         <p className="text-[14px] text-[#9AA3B2] mt-2 max-w-2xl leading-relaxed">
           听不懂制作人口中的“侧链”“扫频”“半拍留白”？直接打开下面两台互动实验台，

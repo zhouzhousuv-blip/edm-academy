@@ -79,7 +79,7 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#E8ECF2]">
-            电音乐器与音色百科
+            乐器百科
           </h1>
           <p className="text-[14px] text-[#9AA3B2] mt-2 max-w-2xl leading-relaxed">
             一首高燃电音就像一支分工明确的特效乐队。点击任意卡片试听音色性格，

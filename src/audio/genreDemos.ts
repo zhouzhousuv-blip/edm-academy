@@ -2,29 +2,27 @@ import * as Tone from 'tone';
 import { GENRE_MAP } from '../data/genres';
 import { GenreId, InstrumentId } from '../types/edm';
 import { audioEngine } from './audioEngine';
+import { createSessionBus, fadeOutAndDisposeSession, SidechainBus } from './masterBus';
+import {
+  createStudioGuitar,
+  createStudioKick,
+  createStudioPiano,
+  createStudioPluck,
+  createStudioSnare,
+  createStudioSubBass,
+  createStudioSupersawStack,
+  DisposableLike,
+} from './soundFactories';
 
 const GENRE_INSTRUMENTS: Record<GenreId, InstrumentId[]> = {
   'cold-epic': ['reverb-piano', 'supersaw-synth', 'kick-sub'],
   'sunny-anthemic': ['reverb-piano', 'acoustic-guitar', 'supersaw-synth', 'kick-sub'],
   'emotional-future': ['supersaw-synth', 'kick-sub', 'pluck-synth'],
-  'tropical-sun': ['pluck-synth', 'kick-sub'],
+  'tropical-sun': ['pluck-synth', 'acoustic-guitar', 'kick-sub'],
   'anime-sprint': ['pluck-synth', 'supersaw-synth', 'kick-sub'],
 };
 
-function disposeNodes(nodes: Array<{ dispose?: () => void; stop?: () => void }>) {
-  for (const node of nodes) {
-    try {
-      node.stop?.();
-    } catch {
-      // ignore
-    }
-    try {
-      node.dispose?.();
-    } catch {
-      // ignore
-    }
-  }
-}
+let genreRequestToken = 0;
 
 export async function playGenreDemo(genreId: GenreId): Promise<void> {
   const current = audioEngine.getState();
@@ -37,8 +35,16 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
     return;
   }
 
-  const master = await audioEngine.ensureStarted();
+  // Cancel any in-flight async sampler load before stopping previous session
+  genreRequestToken++;
+
+  await audioEngine.ensureStarted();
   audioEngine.stopAll(false);
+
+  const requestToken = ++genreRequestToken;
+  const stopGen = audioEngine.getStopGeneration();
+  const isCancelled = () =>
+    requestToken !== genreRequestToken || audioEngine.getStopGeneration() !== stopGen;
 
   const genre = GENRE_MAP[genreId];
   const bpm = genre.demoBpm;
@@ -51,190 +57,247 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
   transport.loopStart = 0;
   transport.loopEnd = '4m';
 
-  const disposables: Array<{ dispose?: () => void; stop?: () => void }> = [];
-
-  // Shared sidechain duck bus for lush EDM pumping
-  const duckBus = new Tone.Gain(1).connect(master);
-  const reverb = new Tone.Reverb({ decay: 2.8, wet: 0.34 }).connect(duckBus);
-  disposables.push(duckBus, reverb);
-
-  const triggerSidechain = (time: number, depth = 0.22, release = 0.22) => {
-    duckBus.gain.cancelScheduledValues(time);
-    duckBus.gain.setValueAtTime(depth, time);
-    duckBus.gain.exponentialRampToValueAtTime(1, time + release);
-  };
+  const sessionBus = createSessionBus();
+  const sidechainBus = new SidechainBus(sessionBus, { depth: 0.76, releaseSec: 0.2 });
+  const disposables: DisposableLike[] = [sidechainBus];
 
   if (genreId === 'cold-epic') {
-    // Alan Walker Fade/Spectre vibe: 128 BPM F# minor, reverberant piano + wide supersaw lead + 4/4 kick
-    const kick = new Tone.MembraneSynth({
-      pitchDecay: 0.045,
-      octaves: 6,
-      oscillator: { type: 'sine' },
-      envelope: { attack: 0.001, decay: 0.32, sustain: 0.01, release: 0.25 },
-      volume: -3,
-    }).connect(master);
+    // Alan Walker Fade/Spectre vibe: 128 BPM F# minor
+    // Localized Salamander Grand Piano + 7-voice Dual-Layer Supersaw + Transient Kick + Triangle Sub
+    sidechainBus.setDepth(0.78);
+    sidechainBus.setRelease(0.22);
 
+    const piano = await createStudioPiano(sidechainBus.input, {
+      cutoffHz: 2600,
+      reverbDecay: 4.6,
+      reverbWet: 0.5,
+      volume: -6,
+      isCancelled,
+    });
+    disposables.push(...piano.disposables);
+    if (isCancelled()) {
+      fadeOutAndDisposeSession(sessionBus, disposables, 0.02);
+      return;
+    }
+
+    const kick = createStudioKick(sessionBus, { volume: -2, decay: 0.3 });
+    const sub = createStudioSubBass(sidechainBus.input, { cutoffHz: 180, volume: -5 });
+    const supersaw = createStudioSupersawStack(sidechainBus.input, {
+      cutoffHz: 5600,
+      spread: 44,
+      reverbDecay: 3.4,
+      reverbWet: 0.34,
+      volume: -11,
+      subLayerVolume: -14,
+    });
+
+    const clapFilter = new Tone.Filter({ type: 'bandpass', frequency: 1950, Q: 1.1 }).connect(
+      sessionBus
+    );
     const clap = new Tone.NoiseSynth({
       noise: { type: 'white' },
-      envelope: { attack: 0.002, decay: 0.14, sustain: 0, release: 0.08 },
+      envelope: { attack: 0.002, decay: 0.13, sustain: 0, release: 0.07 },
       volume: -12,
-    });
-    const clapFilter = new Tone.Filter(1800, 'bandpass').connect(master);
-    clap.connect(clapFilter);
+    }).connect(clapFilter);
 
-    const hat = new Tone.MetalSynth({
-      envelope: { attack: 0.001, decay: 0.06, release: 0.02 },
-      harmonicity: 5.1,
-      modulationIndex: 28,
-      resonance: 4000,
-      octaves: 1.5,
-      volume: -21,
-    }).connect(master);
+    const hatHp = new Tone.Filter(7200, 'highpass').connect(sessionBus);
+    const hat = new Tone.NoiseSynth({
+      noise: { type: 'white' },
+      envelope: { attack: 0.001, decay: 0.055, sustain: 0, release: 0.025 },
+      volume: -19,
+    }).connect(hatHp);
 
-    const sub = new Tone.MonoSynth({
-      oscillator: { type: 'sine' },
-      envelope: { attack: 0.02, decay: 0.1, sustain: 0.9, release: 0.2 },
-      volume: -8,
-    }).connect(duckBus);
+    disposables.push(
+      ...kick.disposables,
+      ...sub.disposables,
+      ...supersaw.disposables,
+      clapFilter,
+      clap,
+      hatHp,
+      hat
+    );
 
-    const piano = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'triangle' },
-      envelope: { attack: 0.008, decay: 1.2, sustain: 0.15, release: 1.4 },
-      volume: -11,
-    }).connect(reverb);
-
-    const lead = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'fatsawtooth', count: 5, spread: 28 },
-      envelope: { attack: 0.015, decay: 0.25, sustain: 0.72, release: 0.3 },
-      volume: -12,
-    });
-    const leadFilter = new Tone.Filter(3600, 'lowpass').connect(reverb);
-    lead.connect(leadFilter);
-
-    disposables.push(kick, clap, clapFilter, hat, sub, piano, lead, leadFilter);
-
-    // 4/4 Kick + Sidechain
     const kickLoop = new Tone.Loop((time) => {
-      kick.triggerAttackRelease('C1', '8n', time);
-      triggerSidechain(time, 0.25, 0.24);
+      kick.trigger(time, 'C1', '8n', 1);
+      sidechainBus.trigger(time);
     }, '4n').start(0);
 
-    // Clap on 2 & 4
     const clapLoop = new Tone.Loop((time) => {
       clap.triggerAttackRelease('16n', time);
     }, '2n').start('4n');
 
-    // Offbeat hat
     const hatLoop = new Tone.Loop((time) => {
-      hat.triggerAttackRelease('C6', '32n', time);
+      hat.triggerAttackRelease('32n', time);
     }, '4n').start('8n');
 
     // Chords & Sub (F#m - D - A - E)
-    const chords: Array<[string, string[], string]> = [
-      ['0:0:0', ['F#3', 'A3', 'C#4', 'F#4'], 'F#1'],
-      ['1:0:0', ['D3', 'F#3', 'A3', 'D4'], 'D1'],
-      ['2:0:0', ['A3', 'C#4', 'E4', 'A4'], 'A1'],
-      ['3:0:0', ['E3', 'G#3', 'B3', 'E4'], 'E1'],
+    const chords = [
+      { time: '0:0:0', chord: ['F#3', 'A3', 'C#4', 'F#4'], bass: 'F#1', padBass: 'F#2' },
+      { time: '1:0:0', chord: ['D3', 'F#3', 'A3', 'D4'], bass: 'D1', padBass: 'D2' },
+      { time: '2:0:0', chord: ['A3', 'C#4', 'E4', 'A4'], bass: 'A1', padBass: 'A2' },
+      { time: '3:0:0', chord: ['E3', 'G#3', 'B3', 'E4'], bass: 'E1', padBass: 'E2' },
     ];
-    const chordPart = new Tone.Part((time, value) => {
-      piano.triggerAttackRelease(value.chord, '1m', time);
-      sub.triggerAttackRelease(value.bass, '2n.', time);
-    }, chords.map(([t, chord, bass]) => ({ time: t, chord, bass }))).start(0);
+    const chordPart = new Tone.Part((time, v) => {
+      piano.trigger(v.chord, '1m', time, 0.78);
+      supersaw.triggerChord(v.chord, v.padBass, '1m', time, 0.56);
+      sub.synth.triggerAttackRelease(v.bass, '2n.', time, 0.9);
+    }, chords).start(0);
 
     // Iconic melancholic cold epic melody
-    const melodyNotes: Array<[string, string, string]> = [
-      ['0:0:0', 'F#5', '4n'],
-      ['0:1:2', 'F#5', '8n'],
-      ['0:2:0', 'A5', '4n'],
-      ['0:3:0', 'E5', '4n'],
-      ['1:0:0', 'D5', '2n'],
-      ['1:2:0', 'F#5', '4n'],
-      ['1:3:0', 'E5', '4n'],
-      ['2:0:0', 'C#5', '4n.'],
-      ['2:1:2', 'E5', '8n'],
-      ['2:2:0', 'A5', '4n'],
-      ['2:3:0', 'G#5', '4n'],
-      ['3:0:0', 'E5', '2n'],
-      ['3:2:0', 'C#5', '4n'],
-      ['3:3:0', 'B4', '4n'],
+    const melodyNotes: Array<[string, string, string, number]> = [
+      ['0:0:0', 'F#5', '4n', 0.9],
+      ['0:1:2', 'F#5', '8n', 0.82],
+      ['0:2:0', 'A5', '4n', 0.94],
+      ['0:3:0', 'E5', '4n', 0.86],
+      ['1:0:0', 'D5', '2n', 0.88],
+      ['1:2:0', 'F#5', '4n', 0.86],
+      ['1:3:0', 'E5', '4n', 0.82],
+      ['2:0:0', 'C#5', '4n.', 0.9],
+      ['2:1:2', 'E5', '8n', 0.84],
+      ['2:2:0', 'A5', '4n', 0.95],
+      ['2:3:0', 'G#5', '4n', 0.88],
+      ['3:0:0', 'E5', '2n', 0.9],
+      ['3:2:0', 'C#5', '4n', 0.84],
+      ['3:3:0', 'B4', '4n', 0.8],
     ];
-    const melodyPart = new Tone.Part((time, v) => {
-      lead.triggerAttackRelease(v.note, v.dur, time);
-    }, melodyNotes.map(([t, note, dur]) => ({ time: t, note, dur }))).start(0);
+    const melodyPart = new Tone.Part(
+      (time, v) => {
+        supersaw.triggerLead(v.note, v.dur, time, v.vel);
+      },
+      melodyNotes.map(([t, note, dur, vel]) => ({ time: t, note, dur, vel }))
+    ).start(0);
 
     disposables.push(kickLoop, clapLoop, hatLoop, chordPart, melodyPart);
   } else if (genreId === 'sunny-anthemic') {
-    // Avicii Levels/The Nights vibe: 128 BPM C major, bright syncopated piano + uplifting festival supersaw
-    const kick = new Tone.MembraneSynth({
-      pitchDecay: 0.04,
-      octaves: 5.5,
-      envelope: { attack: 0.001, decay: 0.28, sustain: 0.01, release: 0.2 },
-      volume: -3,
-    }).connect(master);
+    // Avicii Levels / The Nights vibe: 128 BPM C major
+    // Localized Salamander Syncopated Piano + Acoustic Guitar Strums + Dual-Layer Euphoric Supersaw
+    sidechainBus.setDepth(0.72);
+    sidechainBus.setRelease(0.2);
 
+    const [piano, guitar] = await Promise.all([
+      createStudioPiano(sidechainBus.input, {
+        cutoffHz: 5200,
+        reverbDecay: 2.4,
+        reverbWet: 0.28,
+        volume: -5,
+        isCancelled,
+      }),
+      createStudioGuitar(sidechainBus.input, {
+        volume: -7,
+        reverbWet: 0.22,
+        isCancelled,
+      }),
+    ]);
+    disposables.push(...piano.disposables, ...guitar.disposables);
+    if (isCancelled()) {
+      fadeOutAndDisposeSession(sessionBus, disposables, 0.02);
+      return;
+    }
+
+    const kick = createStudioKick(sessionBus, { volume: -2, decay: 0.28 });
+    const sub = createStudioSubBass(sidechainBus.input, { cutoffHz: 210, volume: -5 });
+    const supersaw = createStudioSupersawStack(sidechainBus.input, {
+      cutoffHz: 6800,
+      spread: 42,
+      reverbDecay: 2.8,
+      reverbWet: 0.3,
+      volume: -12,
+      subLayerVolume: -15,
+    });
+
+    const clapFilter = new Tone.Filter({ type: 'bandpass', frequency: 2100, Q: 1.1 }).connect(
+      sessionBus
+    );
     const clap = new Tone.NoiseSynth({
       noise: { type: 'pink' },
       envelope: { attack: 0.002, decay: 0.12, sustain: 0, release: 0.06 },
       volume: -11,
-    });
-    const clapFilter = new Tone.Filter(2100, 'bandpass').connect(master);
-    clap.connect(clapFilter);
+    }).connect(clapFilter);
 
-    const piano = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'triangle' },
-      envelope: { attack: 0.004, decay: 0.35, sustain: 0.12, release: 0.3 },
-      volume: -8,
-    }).connect(reverb);
+    const hatHp = new Tone.Filter(7400, 'highpass').connect(sessionBus);
+    const hat = new Tone.NoiseSynth({
+      noise: { type: 'white' },
+      envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.025 },
+      volume: -19,
+    }).connect(hatHp);
 
-    const lead = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'fatsawtooth', count: 4, spread: 24 },
-      envelope: { attack: 0.01, decay: 0.22, sustain: 0.65, release: 0.2 },
-      volume: -12,
-    });
-    const leadFilter = new Tone.Filter(4600, 'lowpass').connect(reverb);
-    lead.connect(leadFilter);
-
-    const bass = new Tone.MonoSynth({
-      oscillator: { type: 'sawtooth' },
-      filter: { Q: 2, type: 'lowpass', frequency: 420 },
-      envelope: { attack: 0.01, decay: 0.2, sustain: 0.7, release: 0.15 },
-      volume: -10,
-    }).connect(duckBus);
-
-    disposables.push(kick, clap, clapFilter, piano, lead, leadFilter, bass);
+    disposables.push(
+      ...kick.disposables,
+      ...sub.disposables,
+      ...supersaw.disposables,
+      clapFilter,
+      clap,
+      hatHp,
+      hat
+    );
 
     const kickLoop = new Tone.Loop((time) => {
-      kick.triggerAttackRelease('C1', '8n', time);
-      triggerSidechain(time, 0.28, 0.22);
+      kick.trigger(time, 'C1', '8n', 1);
+      sidechainBus.trigger(time);
     }, '4n').start(0);
 
     const clapLoop = new Tone.Loop((time) => {
       clap.triggerAttackRelease('16n', time);
     }, '2n').start('4n');
 
-    // Classic Avicii syncopated piano rhythm: 0, 0:1:2, 0:3:0 per bar
-    const prog: Array<{ bar: number; chord: string[]; root: string }> = [
-      { bar: 0, chord: ['C4', 'E4', 'G4', 'C5'], root: 'C2' },
-      { bar: 1, chord: ['G3', 'B3', 'D4', 'G4'], root: 'G1' },
-      { bar: 2, chord: ['A3', 'C4', 'E4', 'A4'], root: 'A1' },
-      { bar: 3, chord: ['F3', 'A3', 'C4', 'F4'], root: 'F1' },
+    const hatLoop = new Tone.Loop((time) => {
+      hat.triggerAttackRelease('32n', time);
+    }, '4n').start('8n');
+
+    // Classic Avicii syncopated piano + acoustic guitar folk strums (C -> G -> Am -> F)
+    const prog: Array<{ bar: number; chord: string[]; guitarStrings: string[]; root: string }> = [
+      {
+        bar: 0,
+        chord: ['C4', 'E4', 'G4', 'C5'],
+        guitarStrings: ['C3', 'E3', 'G3', 'C4', 'E4'],
+        root: 'C2',
+      },
+      {
+        bar: 1,
+        chord: ['G3', 'B3', 'D4', 'G4'],
+        guitarStrings: ['G2', 'B2', 'D3', 'G3', 'B3'],
+        root: 'G1',
+      },
+      {
+        bar: 2,
+        chord: ['A3', 'C4', 'E4', 'A4'],
+        guitarStrings: ['A2', 'E3', 'A3', 'C4', 'E4'],
+        root: 'A1',
+      },
+      {
+        bar: 3,
+        chord: ['F3', 'A3', 'C4', 'F4'],
+        guitarStrings: ['F2', 'C3', 'F3', 'A3', 'C4'],
+        root: 'F1',
+      },
     ];
-    const pianoEvents: Array<{ time: string; chord: string[]; dur: string }> = [];
+
+    const pianoEvents: Array<{ time: string; chord: string[]; dur: string; vel: number }> = [];
+    const guitarEvents: Array<{ time: string; strings: string[]; down: boolean }> = [];
     const bassEvents: Array<{ time: string; note: string }> = [];
-    prog.forEach(({ bar, chord, root }) => {
-      pianoEvents.push({ time: `${bar}:0:0`, chord, dur: '8n.' });
-      pianoEvents.push({ time: `${bar}:1:2`, chord, dur: '8n.' });
-      pianoEvents.push({ time: `${bar}:3:0`, chord, dur: '8n' });
+
+    prog.forEach(({ bar, chord, guitarStrings, root }) => {
+      pianoEvents.push({ time: `${bar}:0:0`, chord, dur: '8n.', vel: 0.85 });
+      pianoEvents.push({ time: `${bar}:1:2`, chord, dur: '8n.', vel: 0.78 });
+      pianoEvents.push({ time: `${bar}:3:0`, chord, dur: '8n', vel: 0.8 });
+
+      guitarEvents.push({ time: `${bar}:0:0`, strings: guitarStrings, down: true });
+      guitarEvents.push({ time: `${bar}:2:2`, strings: guitarStrings, down: false });
+
       bassEvents.push({ time: `${bar}:0:0`, note: root });
       bassEvents.push({ time: `${bar}:2:0`, note: root });
     });
 
     const pianoPart = new Tone.Part((time, v) => {
-      piano.triggerAttackRelease(v.chord, v.dur, time);
+      piano.trigger(v.chord, v.dur, time, v.vel);
     }, pianoEvents).start(0);
 
+    const guitarPart = new Tone.Part((time, v) => {
+      guitar.strum(time, v.strings, { down: v.down, dur: '8n.', vel: 0.72, spreadMs: 19 });
+    }, guitarEvents).start(0);
+
     const bassPart = new Tone.Part((time, v) => {
-      bass.triggerAttackRelease(v.note, '4n.', time);
+      sub.synth.triggerAttackRelease(v.note, '4n.', time, 0.9);
     }, bassEvents).start(0);
 
     // Euphoric sunlit hook
@@ -259,148 +322,173 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
       ['3:2:2', 'E5', '8n'],
       ['3:3:0', 'D5', '8n'],
     ];
-    const leadPart = new Tone.Part((time, v) => {
-      lead.triggerAttackRelease(v.note, v.dur, time);
-    }, hook.map(([t, note, dur]) => ({ time: t, note, dur }))).start(0);
+    const leadPart = new Tone.Part(
+      (time, v) => {
+        supersaw.triggerLead(v.note, v.dur, time, 0.88);
+      },
+      hook.map(([t, note, dur]) => ({ time: t, note, dur }))
+    ).start(0);
 
-    disposables.push(kickLoop, clapLoop, pianoPart, bassPart, leadPart);
+    disposables.push(kickLoop, clapLoop, hatLoop, pianoPart, guitarPart, bassPart, leadPart);
   } else if (genreId === 'emotional-future') {
-    // Illenium / Seven Lions Future Bass: 146 BPM halftime, wobbling supersaw chords + huge snare on beat 3
-    const kick = new Tone.MembraneSynth({
-      pitchDecay: 0.06,
-      octaves: 7,
-      envelope: { attack: 0.001, decay: 0.42, sustain: 0.01, release: 0.28 },
-      volume: -2,
-    }).connect(master);
+    // Illenium / Seven Lions Future Bass: 146 BPM halftime
+    // 7-voice Wobble Supersaw Chords + Massive Halftime Kick + Triangle Sub + Huge Snare + 3-voice Pluck Arp
+    sidechainBus.setDepth(0.84);
+    sidechainBus.setRelease(0.25);
 
-    const hugeSnare = new Tone.NoiseSynth({
-      noise: { type: 'white' },
-      envelope: { attack: 0.002, decay: 0.28, sustain: 0.02, release: 0.22 },
-      volume: -6,
-    });
-    const snareBody = new Tone.MembraneSynth({
-      pitchDecay: 0.02,
-      octaves: 2,
-      envelope: { attack: 0.001, decay: 0.14, sustain: 0, release: 0.08 },
-      volume: -8,
-    });
-    const snareReverb = new Tone.Reverb({ decay: 1.9, wet: 0.35 }).connect(master);
-    hugeSnare.connect(snareReverb);
-    snareBody.connect(snareReverb);
+    const kick = createStudioKick(sessionBus, { volume: -1, decay: 0.4, octaves: 7, distortion: 0.14 });
+    const sub = createStudioSubBass(sidechainBus.input, { cutoffHz: 185, volume: -4 });
+    const pluck = createStudioPluck(sidechainBus.input, { volume: -12, reverbWet: 0.3 });
 
-    // Wobble Supersaw Chord Stack with LFO on Lowpass Filter
-    const chordFilter = new Tone.Filter(1200, 'lowpass', -12);
-    chordFilter.Q.value = 2.4;
+    const snareReverb = new Tone.Reverb({ decay: 2.2, wet: 0.4 }).connect(sessionBus);
+    const hugeSnare = createStudioSnare(snareReverb, { volume: -6 });
+
+    // Wobble 7-voice Supersaw Chord Stack with LFO on resonant Lowpass Filter
+    const chordReverb = new Tone.Reverb({ decay: 3.4, wet: 0.34 }).connect(sidechainBus.input);
+    const chordDelay = new Tone.PingPongDelay({ delayTime: '8n', feedback: 0.2, wet: 0.18 }).connect(
+      chordReverb
+    );
+    const chordChorus = new Tone.Chorus({
+      frequency: 2.0,
+      delayTime: 3.5,
+      depth: 0.42,
+      wet: 0.42,
+    })
+      .start()
+      .connect(chordDelay);
+    const chordFilter = new Tone.Filter({ type: 'lowpass', frequency: 1400, rolloff: -12, Q: 2.2 }).connect(
+      chordChorus
+    );
+    const chordHp = new Tone.Filter({ type: 'highpass', frequency: 140, rolloff: -12 }).connect(
+      chordFilter
+    );
     const wobbleLfo = new Tone.LFO({
       frequency: '8n.',
       min: 520,
-      max: 5200,
+      max: 5800,
       type: 'sine',
     }).start();
     wobbleLfo.connect(chordFilter.frequency);
-    chordFilter.connect(reverb);
 
     const chordSynth = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'fatsawtooth', count: 6, spread: 34 },
-      envelope: { attack: 0.03, decay: 0.2, sustain: 0.85, release: 0.45 },
+      oscillator: { type: 'fatsawtooth', count: 7, spread: 46 },
+      envelope: { attack: 0.025, decay: 0.22, sustain: 0.85, release: 0.42 },
       volume: -11,
-    }).connect(chordFilter);
+    }).connect(chordHp);
 
-    const sub = new Tone.MonoSynth({
-      oscillator: { type: 'sine' },
-      envelope: { attack: 0.02, decay: 0.1, sustain: 0.9, release: 0.2 },
-      volume: -7,
-    }).connect(duckBus);
+    disposables.push(
+      ...kick.disposables,
+      ...sub.disposables,
+      ...pluck.disposables,
+      ...hugeSnare.disposables,
+      snareReverb,
+      chordReverb,
+      chordDelay,
+      chordChorus,
+      chordFilter,
+      chordHp,
+      wobbleLfo,
+      chordSynth
+    );
 
-    const arp = new Tone.Synth({
-      oscillator: { type: 'triangle' },
-      envelope: { attack: 0.005, decay: 0.18, sustain: 0.05, release: 0.2 },
-      volume: -14,
-    }).connect(reverb);
-
-    disposables.push(kick, hugeSnare, snareBody, snareReverb, chordFilter, wobbleLfo, chordSynth, sub, arp);
-
-    // Halftime Kick pattern
     const kickHits = ['0:0:0', '0:3:2', '1:0:0', '1:3:0', '2:0:0', '2:3:2', '3:0:0', '3:1:2'];
     const kickPart = new Tone.Part((time) => {
-      kick.triggerAttackRelease('C1', '8n', time);
-      triggerSidechain(time, 0.2, 0.26);
+      kick.trigger(time, 'C1', '8n', 1);
+      sidechainBus.trigger(time);
     }, kickHits).start(0);
 
-    // Massive Halftime Snare on Beat 3 of each bar
     const snarePart = new Tone.Part((time) => {
-      hugeSnare.triggerAttackRelease('8n', time);
-      snareBody.triggerAttackRelease('D2', '16n', time);
+      hugeSnare.trigger(time, 185, 0.96);
     }, ['0:2:0', '1:2:0', '2:2:0', '3:2:0']).start(0);
 
     // Lush 7th chords: Abmaj7 - Bb6 - Cm7 - Eb
-    const fbChords: Array<{ time: string; chord: string[]; bass: string }> = [
+    const fbChords = [
       { time: '0:0:0', chord: ['Ab3', 'C4', 'Eb4', 'G4', 'C5'], bass: 'Ab1' },
       { time: '1:0:0', chord: ['Bb3', 'D4', 'F4', 'G4', 'D5'], bass: 'Bb1' },
       { time: '2:0:0', chord: ['C4', 'Eb4', 'G4', 'Bb4', 'Eb5'], bass: 'C2' },
       { time: '3:0:0', chord: ['Eb3', 'G3', 'Bb3', 'D4', 'G4'], bass: 'Eb1' },
     ];
     const chordPart = new Tone.Part((time, v) => {
-      chordSynth.triggerAttackRelease(v.chord, '2n.', time);
-      sub.triggerAttackRelease(v.bass, '2n.', time);
+      chordSynth.triggerAttackRelease(v.chord, '2n.', time, 0.8);
+      sub.synth.triggerAttackRelease(v.bass, '2n.', time, 0.92);
     }, fbChords).start(0);
 
     const arpNotes = ['G5', 'Eb5', 'C5', 'Bb5', 'G5', 'F5', 'Eb5', 'D5'];
     let idx = 0;
     const arpLoop = new Tone.Loop((time) => {
-      arp.triggerAttackRelease(arpNotes[idx % arpNotes.length], '16n', time);
+      pluck.synth.triggerAttackRelease(arpNotes[idx % arpNotes.length], '16n', time, 0.72);
       idx++;
     }, '8n').start(0);
 
     disposables.push(kickPart, snarePart, chordPart, arpLoop);
   } else if (genreId === 'tropical-sun') {
-    // Kygo Firestone vibe: 106 BPM F major, crisp marimba/tropical pluck + finger snaps + airy pad
-    const kick = new Tone.MembraneSynth({
-      pitchDecay: 0.035,
-      octaves: 4.5,
-      envelope: { attack: 0.001, decay: 0.24, sustain: 0.01, release: 0.16 },
-      volume: -5,
-    }).connect(master);
+    // Kygo Firestone vibe: 106 BPM F major
+    // Localized Salamander Piano + Warm Acoustic Guitar Strums + Crisp Marimba/Pluck + Triangle Sub
+    sidechainBus.setDepth(0.54);
+    sidechainBus.setRelease(0.2);
 
+    const [piano, guitar] = await Promise.all([
+      createStudioPiano(sidechainBus.input, {
+        cutoffHz: 2400,
+        reverbDecay: 3.0,
+        reverbWet: 0.36,
+        volume: -10,
+        isCancelled,
+      }),
+      createStudioGuitar(sidechainBus.input, {
+        volume: -8,
+        reverbWet: 0.24,
+        isCancelled,
+      }),
+    ]);
+    disposables.push(...piano.disposables, ...guitar.disposables);
+    if (isCancelled()) {
+      fadeOutAndDisposeSession(sessionBus, disposables, 0.02);
+      return;
+    }
+
+    const kick = createStudioKick(sessionBus, { volume: -4, decay: 0.24, octaves: 4.8, distortion: 0.06 });
+    const sub = createStudioSubBass(sidechainBus.input, { cutoffHz: 185, volume: -6 });
+    const pluck = createStudioPluck(sidechainBus.input, { volume: -10, reverbWet: 0.28, delayFeedback: 0.3 });
+
+    const snapReverb = new Tone.Reverb({ decay: 1.4, wet: 0.32 }).connect(sessionBus);
+    const snapFilter = new Tone.Filter({ type: 'bandpass', frequency: 2800, Q: 1.4 }).connect(
+      snapReverb
+    );
     const snap = new Tone.NoiseSynth({
       noise: { type: 'white' },
       envelope: { attack: 0.001, decay: 0.055, sustain: 0, release: 0.04 },
-      volume: -11,
-    });
-    const snapFilter = new Tone.Filter(2800, 'bandpass').connect(reverb);
-    snap.connect(snapFilter);
+      volume: -10,
+    }).connect(snapFilter);
 
-    // Tropical Marimba/Pluck synth
-    const pluck = new Tone.PolySynth(Tone.FMSynth, {
+    // Tropical woody marimba FM layer paired with crisp Pluck
+    const marimbaDelay = new Tone.PingPongDelay({ delayTime: '8n.', feedback: 0.24, wet: 0.24 }).connect(
+      sidechainBus.input
+    );
+    const marimba = new Tone.PolySynth(Tone.FMSynth, {
       harmonicity: 2,
-      modulationIndex: 3.2,
+      modulationIndex: 3.0,
       oscillator: { type: 'sine' },
       envelope: { attack: 0.003, decay: 0.24, sustain: 0.02, release: 0.22 },
       modulation: { type: 'triangle' },
       modulationEnvelope: { attack: 0.002, decay: 0.12, sustain: 0, release: 0.1 },
       volume: -7,
-    });
-    const delay = new Tone.FeedbackDelay('8n.', 0.24).connect(reverb);
-    pluck.connect(delay);
-    pluck.connect(reverb);
+    }).connect(marimbaDelay);
 
-    const pad = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'triangle' },
-      envelope: { attack: 0.25, decay: 0.3, sustain: 0.65, release: 0.8 },
-      volume: -17,
-    }).connect(reverb);
-
-    const bass = new Tone.MonoSynth({
-      oscillator: { type: 'sine' },
-      envelope: { attack: 0.01, decay: 0.2, sustain: 0.75, release: 0.2 },
-      volume: -9,
-    }).connect(duckBus);
-
-    disposables.push(kick, snap, snapFilter, pluck, delay, pad, bass);
+    disposables.push(
+      ...kick.disposables,
+      ...sub.disposables,
+      ...pluck.disposables,
+      snapReverb,
+      snapFilter,
+      snap,
+      marimbaDelay,
+      marimba
+    );
 
     const kickLoop = new Tone.Loop((time) => {
-      kick.triggerAttackRelease('C1', '8n', time);
-      triggerSidechain(time, 0.45, 0.2);
+      kick.trigger(time, 'C1', '8n', 0.92);
+      sidechainBus.trigger(time);
     }, '4n').start(0);
 
     const snapLoop = new Tone.Loop((time) => {
@@ -408,17 +496,37 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
     }, '2n').start('4n');
 
     const padProg = [
-      { time: '0:0:0', chord: ['D3', 'F3', 'A3', 'C4'], bass: 'D2' },
-      { time: '1:0:0', chord: ['Bb2', 'D3', 'F3', 'A3'], bass: 'Bb1' },
-      { time: '2:0:0', chord: ['F3', 'A3', 'C4', 'E4'], bass: 'F1' },
-      { time: '3:0:0', chord: ['C3', 'E3', 'G3', 'C4'], bass: 'C2' },
+      {
+        time: '0:0:0',
+        chord: ['D3', 'F3', 'A3', 'C4'],
+        guitar: ['D3', 'A3', 'D4', 'F4'],
+        bass: 'D2',
+      },
+      {
+        time: '1:0:0',
+        chord: ['Bb2', 'D3', 'F3', 'A3'],
+        guitar: ['Bb2', 'F3', 'Bb3', 'D4'],
+        bass: 'Bb1',
+      },
+      {
+        time: '2:0:0',
+        chord: ['F3', 'A3', 'C4', 'E4'],
+        guitar: ['F2', 'C3', 'F3', 'A3', 'C4'],
+        bass: 'F1',
+      },
+      {
+        time: '3:0:0',
+        chord: ['C3', 'E3', 'G3', 'C4'],
+        guitar: ['C3', 'E3', 'G3', 'C4'],
+        bass: 'C2',
+      },
     ];
     const padPart = new Tone.Part((time, v) => {
-      pad.triggerAttackRelease(v.chord, '1m', time);
-      bass.triggerAttackRelease(v.bass, '2n.', time);
+      piano.trigger(v.chord, '1m', time, 0.65);
+      guitar.strum(time, v.guitar, { down: true, dur: '2n', vel: 0.68, spreadMs: 22 });
+      sub.synth.triggerAttackRelease(v.bass, '2n.', time, 0.88);
     }, padProg).start(0);
 
-    // Bouncy tropical pluck melody
     const tropMelody: Array<[string, string]> = [
       ['0:0:0', 'A4'],
       ['0:0:3', 'C5'],
@@ -443,58 +551,67 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
       ['3:2:2', 'G4'],
       ['3:3:2', 'A4'],
     ];
-    const pluckPart = new Tone.Part((time, v) => {
-      pluck.triggerAttackRelease(v.note, '16n', time);
-    }, tropMelody.map(([t, note]) => ({ time: t, note }))).start(0);
+    const pluckPart = new Tone.Part(
+      (time, v) => {
+        marimba.triggerAttackRelease(v.note, '16n', time, 0.82);
+        pluck.synth.triggerAttackRelease(v.note, '16n', time, 0.62);
+      },
+      tropMelody.map(([t, note]) => ({ time: t, note }))
+    ).start(0);
 
     disposables.push(kickLoop, snapLoop, padPart, pluckPart);
   } else {
-    // anime-sprint: TheFatRat Unity / Tobu Hope vibe: 128 BPM G major, bright 8-bit square chiptune + high-density bounce
-    const kick = new Tone.MembraneSynth({
-      pitchDecay: 0.035,
-      octaves: 5.5,
-      envelope: { attack: 0.001, decay: 0.25, sustain: 0.01, release: 0.16 },
-      volume: -3,
-    }).connect(master);
+    // anime-sprint: TheFatRat Unity / Tobu Hope vibe: 128 BPM G major
+    // Crisp Chiptune Square + Pro 3-Voice Pluck + Transient Kick + Bouncy Octave Bass + Pro Snare
+    sidechainBus.setDepth(0.68);
+    sidechainBus.setRelease(0.18);
 
-    const snare = new Tone.NoiseSynth({
-      noise: { type: 'white' },
-      envelope: { attack: 0.001, decay: 0.1, sustain: 0, release: 0.05 },
-      volume: -11,
-    });
-    const snareFilter = new Tone.Filter(2400, 'highpass').connect(master);
-    snare.connect(snareFilter);
+    const kick = createStudioKick(sessionBus, { volume: -2, decay: 0.25, octaves: 5.8 });
+    const snare = createStudioSnare(sessionBus, { volume: -10 });
+    const pluck = createStudioPluck(sidechainBus.input, { volume: -10, reverbWet: 0.24, delayFeedback: 0.26 });
 
+    const leadReverb = new Tone.Reverb({ decay: 2.0, wet: 0.25 }).connect(sidechainBus.input);
+    const chipFilter = new Tone.Filter(5800, 'lowpass').connect(leadReverb);
     const chipLead = new Tone.Synth({
       oscillator: { type: 'square' },
-      envelope: { attack: 0.004, decay: 0.12, sustain: 0.52, release: 0.08 },
+      envelope: { attack: 0.004, decay: 0.12, sustain: 0.5, release: 0.08 },
       volume: -14,
-    });
-    const chipFilter = new Tone.Filter(5400, 'lowpass').connect(reverb);
-    chipLead.connect(chipFilter);
+    }).connect(chipFilter);
 
     const bouncyBass = new Tone.MonoSynth({
       oscillator: { type: 'sawtooth' },
-      filter: { type: 'lowpass', frequency: 900, Q: 2 },
-      envelope: { attack: 0.005, decay: 0.14, sustain: 0.25, release: 0.1 },
-      volume: -10,
-    }).connect(duckBus);
+      filter: { type: 'lowpass', frequency: 920, Q: 2 },
+      envelope: { attack: 0.004, decay: 0.14, sustain: 0.28, release: 0.1 },
+      volume: -9,
+    }).connect(sidechainBus.input);
+
+    const subBounce = createStudioSubBass(sidechainBus.input, { cutoffHz: 190, volume: -8 });
 
     const sparkleArp = new Tone.Synth({
       oscillator: { type: 'pulse', width: 0.25 },
-      envelope: { attack: 0.002, decay: 0.08, sustain: 0.1, release: 0.06 },
-      volume: -20,
-    }).connect(reverb);
+      envelope: { attack: 0.002, decay: 0.08, sustain: 0.08, release: 0.06 },
+      volume: -19,
+    }).connect(leadReverb);
 
-    disposables.push(kick, snare, snareFilter, chipLead, chipFilter, bouncyBass, sparkleArp);
+    disposables.push(
+      ...kick.disposables,
+      ...snare.disposables,
+      ...pluck.disposables,
+      ...subBounce.disposables,
+      leadReverb,
+      chipFilter,
+      chipLead,
+      bouncyBass,
+      sparkleArp
+    );
 
     const kickLoop = new Tone.Loop((time) => {
-      kick.triggerAttackRelease('C1', '8n', time);
-      triggerSidechain(time, 0.35, 0.18);
+      kick.trigger(time, 'C1', '8n', 1);
+      sidechainBus.trigger(time);
     }, '4n').start(0);
 
     const snareLoop = new Tone.Loop((time) => {
-      snare.triggerAttackRelease('16n', time);
+      snare.trigger(time, 200, 0.85);
     }, '2n').start('4n');
 
     // High-energy octave bounce bass (G - D - Em - C)
@@ -506,11 +623,14 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
     ];
     let bIdx = 0;
     const bassLoop = new Tone.Loop((time) => {
-      bouncyBass.triggerAttackRelease(bassSeq[bIdx % bassSeq.length], '16n', time);
+      const note = bassSeq[bIdx % bassSeq.length];
+      bouncyBass.triggerAttackRelease(note, '16n', time, 0.85);
+      if (bIdx % 2 === 0) {
+        subBounce.synth.triggerAttackRelease(note, '8n', time, 0.85);
+      }
       bIdx++;
     }, '8n').start(0);
 
-    // High-density triumphant anime/game lead
     const gameMelody: Array<[string, string, string]> = [
       ['0:0:0', 'G5', '8n'],
       ['0:0:2', 'A5', '8n'],
@@ -547,18 +667,27 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
       ['3:2:2', 'B5', '8n'],
       ['3:3:0', 'D6', '4n'],
     ];
-    const leadPart = new Tone.Part((time, v) => {
-      chipLead.triggerAttackRelease(v.note, v.dur, time);
-    }, gameMelody.map(([t, note, dur]) => ({ time: t, note, dur }))).start(0);
+    const leadPart = new Tone.Part(
+      (time, v) => {
+        chipLead.triggerAttackRelease(v.note, v.dur, time, 0.82);
+        pluck.synth.triggerAttackRelease(v.note, v.dur, time, 0.72);
+      },
+      gameMelody.map(([t, note, dur]) => ({ time: t, note, dur }))
+    ).start(0);
 
     const arpNotes = ['G6', 'D6', 'B5', 'D6'];
     let aIdx = 0;
     const arpLoop = new Tone.Loop((time) => {
-      sparkleArp.triggerAttackRelease(arpNotes[aIdx % arpNotes.length], '32n', time);
+      sparkleArp.triggerAttackRelease(arpNotes[aIdx % arpNotes.length], '32n', time, 0.65);
       aIdx++;
     }, '16n').start(0);
 
     disposables.push(kickLoop, snareLoop, bassLoop, leadPart, arpLoop);
+  }
+
+  if (isCancelled()) {
+    fadeOutAndDisposeSession(sessionBus, disposables, 0.02);
+    return;
   }
 
   transport.start('+0.05');
@@ -574,7 +703,7 @@ export async function playGenreDemo(genreId: GenreId): Promise<void> {
     instruments: GENRE_INSTRUMENTS[genreId],
     canTogglePause: true,
     onStop: () => {
-      disposeNodes(disposables);
+      fadeOutAndDisposeSession(sessionBus, disposables, 0.05);
     },
   });
 }

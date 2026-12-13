@@ -94,7 +94,7 @@ export const PromptBuilderModule: React.FC<PromptBuilderModuleProps> = ({
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#E8ECF2]">
-          AI 音乐提示词积木
+          AI提示词
         </h1>
         <p className="text-[14px] text-[#9AA3B2] mt-2 max-w-2xl leading-relaxed">
           把前面听懂的流派、速度和前奏乐器自由拼装（支持最多混搭 2 种流派），

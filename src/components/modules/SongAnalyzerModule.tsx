@@ -12,7 +12,10 @@ import {
   MonitorSpeaker,
   Pause,
   Play,
+  Plus,
+  RefreshCw,
   Square,
+  Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -28,16 +31,39 @@ import {
 } from '../../audio/geminiAnalyzer';
 import { LiveAudioRecorder, RecordSourceMode } from '../../audio/liveRecorder';
 import { synthesizeSampleEdmWavFile } from '../../audio/sampleTrackSynth';
-import { analyzeAudioFile, formatTime } from '../../audio/songAnalyzer';
 import {
+  analyzeAudioFile,
+  formatTime,
+  getDropComparisonWindow,
+  getSegmentShortNameAtTime,
+} from '../../audio/songAnalyzer';
+import {
+  createDefaultStemMixerState,
+  StemMixerState,
+  StemPresetId,
+} from '../../audio/stemMixerBus';
+import {
+  separateAudioIntoFourStems,
+  StemSeparationProgress,
+} from '../../audio/stemSeparator';
+import { VocalReducerSettings } from '../../audio/vocalReducer';
+import {
+  AnalyzedTrackEntry,
+  AnalyzerTrackSlot,
   GeminiDeepAnalysis,
   GeminiYoutubeAnalysis,
   GenreId,
+  InstrumentId,
   PlaybackState,
   SongAnalysisReport,
   SongSegment,
   SongSegmentType,
 } from '../../types/edm';
+import { useDeviceCapability } from '../../utils/deviceCapability';
+import { DualAlignMode, DualComparisonView } from '../analyzer/DualComparisonView';
+import { SEGMENT_PALETTE, SegmentStrip } from '../analyzer/SegmentStrip';
+import { VocalAndStemPanel } from '../analyzer/VocalAndStemPanel';
+import { WaveformCanvas } from '../analyzer/WaveformCanvas';
 import { YoutubeReportPanel } from './YoutubeReportPanel';
 
 type InputMode = 'file' | 'url' | 'record';
@@ -47,48 +73,78 @@ interface SongAnalyzerModuleProps {
   onSelectGenre: (id: GenreId) => void;
 }
 
-const SEGMENT_STYLES: Record<
-  SongSegmentType,
-  { stroke: string; bg: string; badge: string; short: string }
-> = {
-  'intro-breakdown': {
-    stroke: '#64748B',
-    bg: 'rgba(100, 116, 139, 0.14)',
-    badge: '前奏/间奏',
-    short: 'Intro/Break',
-  },
-  buildup: {
-    stroke: '#6EE7B7',
-    bg: 'rgba(110, 231, 183, 0.14)',
-    badge: '蓄力 Build-up',
-    short: 'Build-up',
-  },
-  drop: {
-    stroke: '#10B981',
-    bg: 'rgba(16, 185, 129, 0.2)',
-    badge: '高潮 Drop',
-    short: 'Drop',
-  },
-};
+function inferInstrumentsFromReport(result: SongAnalysisReport): InstrumentId[] {
+  const inferred: InstrumentId[] = [];
+  if (result.frequencyBands.low >= 28) inferred.push('kick-sub');
+  if (result.matchedGenreIds.includes('tropical-sun')) {
+    inferred.push('pluck-synth');
+  } else {
+    inferred.push('supersaw-synth');
+  }
+  if (result.frequencyBands.mid >= 32) inferred.push('reverb-piano');
+  return inferred.length > 0 ? inferred : ['kick-sub', 'supersaw-synth'];
+}
+
+function isSupportedAudioFile(file: File): boolean {
+  const nameLower = file.name.toLowerCase();
+  return (
+    nameLower.endsWith('.mp3') ||
+    nameLower.endsWith('.wav') ||
+    nameLower.endsWith('.m4a') ||
+    nameLower.endsWith('.aac') ||
+    nameLower.endsWith('.ogg') ||
+    nameLower.endsWith('.flac') ||
+    nameLower.endsWith('.webm') ||
+    file.type.startsWith('audio/')
+  );
+}
 
 export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
   playback,
   onSelectGenre,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputARef = useRef<HTMLInputElement | null>(null);
+  const fileInputBRef = useRef<HTMLInputElement | null>(null);
   const recorderRef = useRef<LiveAudioRecorder | null>(null);
+  const stemAbortRef = useRef<AbortController | null>(null);
 
+  const {
+    isMobile,
+    canRunAiStems,
+    probeDone,
+    modelCached: probedModelCached,
+    unavailableReason,
+  } = useDeviceCapability();
   const [inputMode, setInputMode] = useState<InputMode>('file');
 
-  // File / Local Analysis State
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [isGeneratingSample, setIsGeneratingSample] = useState(false);
+  // Dual-slot Track State (1 track = Single Mode, 2 tracks = Automatic A/B Mode)
+  const [trackA, setTrackA] = useState<AnalyzedTrackEntry | null>(null);
+  const [trackB, setTrackB] = useState<AnalyzedTrackEntry | null>(null);
+  const [analyzingSlot, setAnalyzingSlot] = useState<AnalyzerTrackSlot | null>(null);
+  const [generatingSampleSlot, setGeneratingSampleSlot] = useState<AnalyzerTrackSlot | null>(null);
+  const [dragTarget, setDragTarget] = useState<'empty' | 'A' | 'B' | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [report, setReport] = useState<SongAnalysisReport | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+  // Dual A/B Comparison Controls
+  const [activeSlot, setActiveSlot] = useState<AnalyzerTrackSlot>('A');
+  const [alignMode, setAlignMode] = useState<DualAlignMode>('time');
+  const [dropAlign, setDropAlign] = useState<boolean>(false);
+  const [loudnessMatch, setLoudnessMatch] = useState<boolean>(false);
+
+  // Real-Time Kick-Protecting Vocal Reduction (shared by Mobile Single, Desktop Instant & Dual A/B)
+  const [vocalSettings, setVocalSettings] = useState<VocalReducerSettings>({
+    enabled: false,
+    strength: 85,
+  });
+
+  // Desktop-Only AI 4-Stem Separation & Mixer State (strictly lazy-loaded on user click)
+  const [modelCached, setModelCached] = useState<boolean>(false);
+  const [stemProgress, setStemProgress] = useState<StemSeparationProgress | null>(null);
+  const [stemError, setStemError] = useState<string | null>(null);
+  const [stemsReady, setStemsReady] = useState<boolean>(false);
+  const [stemMixer, setStemMixer] = useState<StemMixerState>(() => createDefaultStemMixerState());
+  const [activePreset, setActivePreset] = useState<StemPresetId | null>('original');
 
   // Media URL Mode State
   const [mediaUrl, setMediaUrl] = useState('');
@@ -117,103 +173,386 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
     [mediaUrl, detectedYoutube]
   );
 
-  const isThisSongPlaying =
-    playback.isPlaying && playback.sourceKind === 'analyzer';
+  const isDualMode = Boolean(trackA && trackB);
+  const singleTrack = !isDualMode ? trackA || trackB : null;
+  const singleReport = singleTrack?.report ?? null;
 
-  const currentSongTime =
+  const isSingleSongPlaying =
+    playback.isPlaying && playback.sourceKind === 'analyzer';
+  const singleSongTime =
     playback.sourceKind === 'analyzer' ? playback.currentTimeSec : 0;
 
-  // Cleanup recorder if user navigates away
+  // Keep activeSlot synced with audioEngine playback sourceId
+  useEffect(() => {
+    if (playback.sourceKind === 'analyzer') {
+      if (playback.sourceId === 'analyzer-A') setActiveSlot('A');
+      else if (playback.sourceId === 'analyzer-B') setActiveSlot('B');
+    }
+  }, [playback.sourceKind, playback.sourceId]);
+
+  // Cleanup recorder & any in-flight AI separation on unmount
   useEffect(() => {
     return () => {
       recorderRef.current?.cleanup();
       recorderRef.current = null;
+      stemAbortRef.current?.abort();
+      stemAbortRef.current = null;
     };
   }, []);
 
+  // Sync cached flag from hardware/network pre-probe
+  useEffect(() => {
+    if (probedModelCached) {
+      setModelCached(true);
+    }
+  }, [probedModelCached]);
+
+  // Sync real-time vocal reducer settings into SongEffectBus
+  useEffect(() => {
+    audioEngine.setAnalyzerVocalReduction(vocalSettings);
+  }, [vocalSettings]);
+
+  // Push loudness match toggle directly into audioEngine (live GainNode ramp!)
+  useEffect(() => {
+    audioEngine.setAnalyzerLoudnessMatch(loudnessMatch && isDualMode);
+  }, [loudnessMatch, isDualMode]);
+
+  const releaseAllStems = useCallback(() => {
+    stemAbortRef.current?.abort();
+    stemAbortRef.current = null;
+    audioEngine.clearAnalyzerStems();
+    setStemsReady(false);
+    setStemProgress(null);
+    setStemError(null);
+    const fresh = createDefaultStemMixerState();
+    setStemMixer(fresh);
+    setActivePreset('original');
+    audioEngine.setAnalyzerStemMixerState(fresh);
+  }, []);
+
+  const clearInputFileRefs = () => {
+    if (fileInputARef.current) fileInputARef.current.value = '';
+    if (fileInputBRef.current) fileInputBRef.current.value = '';
+  };
+
+  // Clear everything (used by URL / Record clear buttons)
   const handleClearAll = useCallback(() => {
-    setSelectedFile(null);
-    setReport(null);
+    releaseAllStems();
+    setTrackA(null);
+    setTrackB(null);
+    setActiveSlot('A');
+    setDropAlign(false);
+    setLoudnessMatch(false);
     setYoutubeReport(null);
     setMediaUrl('');
     setAnalyzedUrl(null);
     setErrorMsg(null);
     setAiError(null);
     setAiResult(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-    audioEngine.setAnalyzedSongBuffer(null, '', null);
-  }, []);
+    clearInputFileRefs();
+    audioEngine.setAnalyzerTrack('A', null);
+    audioEngine.setAnalyzerTrack('B', null);
+  }, [releaseAllStems]);
 
-  const handleAcceptFile = useCallback((file: File) => {
-    setErrorMsg(null);
-    setAiError(null);
-    setAiResult(null);
-    setYoutubeReport(null);
-    const nameLower = file.name.toLowerCase();
-    const validExt =
-      nameLower.endsWith('.mp3') ||
-      nameLower.endsWith('.wav') ||
-      nameLower.endsWith('.m4a') ||
-      nameLower.endsWith('.aac') ||
-      nameLower.endsWith('.ogg') ||
-      nameLower.endsWith('.webm') ||
-      file.type.startsWith('audio/');
-    if (!validExt) {
-      setErrorMsg('暂不支持该文件格式，请上传 MP3、WAV 或 M4A 格式的本地音频文件。');
+  // Analyze & assign a file into slot 'A' or 'B' (preserving the other slot untouched!)
+  const analyzeIntoSlot = useCallback(async (slot: AnalyzerTrackSlot, file: File) => {
+    if (!isSupportedAudioFile(file)) {
+      setErrorMsg('暂不支持该文件格式，请上传 MP3、WAV、M4A 或 FLAC 格式的本地音频文件。');
       return;
     }
-    setSelectedFile(file);
-  }, []);
 
-  const runAnalysis = useCallback(async (fileToAnalyze: File) => {
     setErrorMsg(null);
-    setAiResult(null);
-    setAiError(null);
     setYoutubeReport(null);
-    setIsAnalyzing(true);
+    // Thoroughly release 4-stem buffers whenever Track A is replaced OR entering Dual A/B mode
+    releaseAllStems();
+    if (slot === 'A') {
+      setAiResult(null);
+      setAiError(null);
+    }
+
+    // Stop playback & clear ONLY the target slot while keeping the other track intact
+    audioEngine.setAnalyzerTrack(slot, null);
+    if (slot === 'A') {
+      setTrackA(null);
+    } else {
+      setTrackB(null);
+    }
+
+    setAnalyzingSlot(slot);
     try {
-      const { buffer, report: result } = await analyzeAudioFile(fileToAnalyze);
-      const inferred: Array<'kick-sub' | 'supersaw-synth' | 'reverb-piano' | 'pluck-synth'> = [];
-      if (result.frequencyBands.low >= 28) inferred.push('kick-sub');
-      if (result.matchedGenreIds.includes('tropical-sun')) {
-        inferred.push('pluck-synth');
-      } else {
-        inferred.push('supersaw-synth');
-      }
-      if (result.frequencyBands.mid >= 32) inferred.push('reverb-piano');
-      audioEngine.setAnalyzedSongBuffer(
+      const { buffer, report } = await analyzeAudioFile(file);
+      const instruments = inferInstrumentsFromReport(report);
+
+      audioEngine.setAnalyzerTrack(slot, {
         buffer,
-        result.fileName,
-        result.bpm,
-        inferred.length > 0 ? inferred : ['kick-sub', 'supersaw-synth']
-      );
-      setReport(result);
+        title: report.fileName,
+        bpm: report.bpm,
+        avgRms: report.avgRms,
+        instruments,
+      });
+
+      const entry: AnalyzedTrackEntry = { slot, file, buffer, report };
+      if (slot === 'A') {
+        setTrackA(entry);
+      } else {
+        setTrackB(entry);
+      }
+      setActiveSlot(slot);
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
           : '音频解码失败，请确认文件未损坏且为常见 MP3 / WAV / M4A 格式。';
-      setErrorMsg(`解码或分析失败：${msg}`);
+      setErrorMsg(`曲目 ${slot} 解码或分析失败：${msg}`);
     } finally {
-      setIsAnalyzing(false);
+      setAnalyzingSlot(null);
+      clearInputFileRefs();
     }
+  }, [releaseAllStems]);
+
+  // Remove ONLY one track slot; if 1 track remains, smoothly collapse back to Single Mode as Track A
+  const handleRemoveSlot = useCallback(
+    (slot: AnalyzerTrackSlot) => {
+      setErrorMsg(null);
+      setDropAlign(false);
+      setLoudnessMatch(false);
+      audioEngine.setAnalyzerLoudnessMatch(false);
+      releaseAllStems();
+
+      if (slot === 'B') {
+        audioEngine.setAnalyzerTrack('B', null);
+        setTrackB(null);
+        setActiveSlot('A');
+      } else {
+        // Removing A: if B exists, seamlessly promote B to become the single Track A!
+        if (trackB) {
+          const promoted: AnalyzedTrackEntry = { ...trackB, slot: 'A' };
+          audioEngine.setAnalyzerTrack('B', null);
+          audioEngine.setAnalyzerTrack('A', {
+            buffer: promoted.buffer,
+            title: promoted.report.fileName,
+            bpm: promoted.report.bpm,
+            avgRms: promoted.report.avgRms,
+            instruments: inferInstrumentsFromReport(promoted.report),
+          });
+          setTrackA(promoted);
+          setTrackB(null);
+          setActiveSlot('A');
+        } else {
+          audioEngine.setAnalyzerTrack('A', null);
+          setTrackA(null);
+          setActiveSlot('A');
+        }
+        setAiResult(null);
+        setAiError(null);
+      }
+      clearInputFileRefs();
+    },
+    [trackB, releaseAllStems]
+  );
+
+  // Desktop-only AI 4-Stem Separation trigger (strictly lazy-loaded)
+  const handleStartStemSeparation = useCallback(async () => {
+    if (!singleTrack || isDualMode || isMobile) return;
+    stemAbortRef.current?.abort();
+    const controller = new AbortController();
+    stemAbortRef.current = controller;
+
+    setStemError(null);
+    setStemsReady(false);
+    setStemProgress({
+      phase: 'checking-cache',
+      percent: 0,
+      message: '准备启动本地 AI 四轨分离...',
+    });
+
+    try {
+      await audioEngine.ensureStarted();
+      const ctx = audioEngine.getAudioContext();
+      const stems = await separateAudioIntoFourStems(
+        singleTrack.buffer,
+        ctx,
+        (prog) => {
+          if (!controller.signal.aborted) {
+            setStemProgress(prog);
+            if (prog.cachedHit || (prog.phase === 'downloading' && prog.percent === 100)) {
+              setModelCached(true);
+            }
+          }
+        },
+        controller.signal
+      );
+
+      if (controller.signal.aborted) return;
+
+      const freshMixer = createDefaultStemMixerState();
+      setStemMixer(freshMixer);
+      setActivePreset('original');
+      audioEngine.setAnalyzerStemMixerState(freshMixer);
+      audioEngine.setAnalyzerStems(stems);
+      setStemsReady(true);
+      setModelCached(true);
+    } catch (err) {
+      if (controller.signal.aborted) {
+        setStemProgress(null);
+        return;
+      }
+      setStemProgress(null);
+      setStemError(
+        err instanceof Error
+          ? err.message
+          : 'AI 四轨分离失败，请重试或继续使用实时「弱化人声」。'
+      );
+    } finally {
+      if (stemAbortRef.current === controller) {
+        stemAbortRef.current = null;
+      }
+    }
+  }, [singleTrack, isDualMode, isMobile]);
+
+  const handleCancelStemSeparation = useCallback(() => {
+    stemAbortRef.current?.abort();
+    stemAbortRef.current = null;
+    setStemProgress(null);
   }, []);
 
-  const handleLoadBuiltInSample = async () => {
+  const handleChangeStemMixer = useCallback(
+    (next: StemMixerState, preset: StemPresetId | null) => {
+      setStemMixer(next);
+      setActivePreset(preset);
+      audioEngine.setAnalyzerStemMixerState(next);
+    },
+    []
+  );
+
+  // Built-in 1-click sample generator for Slot A (128 BPM) or Slot B (140 BPM Future Bass)
+  const handleLoadBuiltInSample = async (slot: AnalyzerTrackSlot) => {
     setErrorMsg(null);
-    setIsGeneratingSample(true);
+    setGeneratingSampleSlot(slot);
     try {
-      const sampleFile = await synthesizeSampleEdmWavFile();
-      setSelectedFile(sampleFile);
-      await runAnalysis(sampleFile);
+      const variant = slot === 'A' ? 'edm128' : 'future140';
+      const sampleFile = await synthesizeSampleEdmWavFile(variant);
+      await analyzeIntoSlot(slot, sampleFile);
     } catch {
       setErrorMsg('内置示例音频生成失败，请重试或直接上传本地歌曲。');
     } finally {
-      setIsGeneratingSample(false);
+      setGeneratingSampleSlot(null);
     }
   };
+
+  // Helper: play a specific slot with optional Drop-to-Drop clamping
+  const playSlotAt = useCallback(
+    (slot: AnalyzerTrackSlot, sec?: number, forceDropAlign?: boolean) => {
+      const entry = slot === 'A' ? trackA : trackB;
+      if (!entry) return;
+      const useDrop = typeof forceDropAlign === 'boolean' ? forceDropAlign : dropAlign;
+      setActiveSlot(slot);
+
+      if (useDrop && trackA && trackB) {
+        const win = getDropComparisonWindow(entry.report);
+        const target =
+          typeof sec === 'number'
+            ? Math.max(win.startSec, Math.min(win.endSec - 0.1, sec))
+            : win.startSec;
+        void audioEngine.playAnalyzerTrack(slot, target, {
+          rangeStartSec: win.startSec,
+          rangeEndSec: win.endSec,
+          loopRange: true,
+        });
+      } else {
+        void audioEngine.playAnalyzerTrack(slot, sec);
+      }
+    },
+    [trackA, trackB, dropAlign]
+  );
+
+  // Instant A <-> B Switch (mapped to button & Tab key, strictly anti-overlap!)
+  const handleSwitchAB = useCallback(() => {
+    if (!trackA || !trackB) return;
+    const prevSlot = activeSlot;
+    const nextSlot: AnalyzerTrackSlot = prevSlot === 'A' ? 'B' : 'A';
+    const prevTrack = prevSlot === 'A' ? trackA : trackB;
+    const nextTrack = nextSlot === 'A' ? trackA : trackB;
+
+    const currentSec =
+      playback.sourceKind === 'analyzer' && playback.sourceId === `analyzer-${prevSlot}`
+        ? playback.currentTimeSec
+        : 0;
+
+    let targetSec = 0;
+    if (dropAlign) {
+      const prevWin = getDropComparisonWindow(prevTrack.report);
+      const nextWin = getDropComparisonWindow(nextTrack.report);
+      const relOffset = Math.max(0, currentSec - prevWin.startSec);
+      const nextSpan = Math.max(1, nextWin.endSec - nextWin.startSec);
+      targetSec = nextWin.startSec + (relOffset % nextSpan);
+      playSlotAt(nextSlot, targetSec, true);
+      return;
+    }
+
+    if (alignMode === 'progress') {
+      const ratio =
+        prevTrack.report.durationSec > 0 ? currentSec / prevTrack.report.durationSec : 0;
+      targetSec = Math.max(0, Math.min(nextTrack.report.durationSec - 0.1, ratio * nextTrack.report.durationSec));
+    } else {
+      targetSec = Math.max(0, Math.min(nextTrack.report.durationSec - 0.1, currentSec));
+    }
+
+    playSlotAt(nextSlot, targetSec, false);
+  }, [trackA, trackB, activeSlot, playback.sourceKind, playback.sourceId, playback.currentTimeSec, dropAlign, alignMode, playSlotAt]);
+
+  const handleTogglePlayPause = useCallback(() => {
+    if (playback.sourceKind === 'analyzer') {
+      audioEngine.togglePlayPause();
+      return;
+    }
+    if (isDualMode) {
+      playSlotAt(activeSlot);
+    } else if (singleTrack) {
+      playSlotAt(singleTrack.slot, 0, false);
+    }
+  }, [playback.sourceKind, isDualMode, activeSlot, singleTrack, playSlotAt]);
+
+  const handleToggleDropAlign = useCallback(() => {
+    setDropAlign((prev) => {
+      const next = !prev;
+      if (next && trackA && trackB) {
+        // Immediately lock and jump into the Drop-to-Drop window if currently playing (or start active slot there)
+        const activeEntry = activeSlot === 'A' ? trackA : trackB;
+        const win = getDropComparisonWindow(activeEntry.report);
+        if (playback.isPlaying && playback.sourceKind === 'analyzer') {
+          playSlotAt(activeSlot, win.startSec, true);
+        }
+      } else if (!next && playback.isPlaying && playback.sourceKind === 'analyzer') {
+        playSlotAt(activeSlot, playback.currentTimeSec, false);
+      }
+      return next;
+    });
+  }, [trackA, trackB, activeSlot, playback.isPlaying, playback.sourceKind, playback.currentTimeSec, playSlotAt]);
+
+  // Keyboard shortcuts: Space = Play/Pause; Tab = A/B instant switch in dual mode
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (inEditable) return;
+
+      if (e.code === 'Space' && (singleReport || isDualMode)) {
+        e.preventDefault();
+        handleTogglePlayPause();
+      } else if (e.code === 'Tab' && isDualMode) {
+        e.preventDefault();
+        handleSwitchAB();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [singleReport, isDualMode, handleTogglePlayPause, handleSwitchAB]);
 
   // Handle Media URL Submission (YouTube via Gemini or Direct Audio URL via fetch)
   const handleAnalyzeMediaUrl = async () => {
@@ -240,13 +579,14 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
         }
         saveGeminiKey(geminiKey);
         const ytRes = await runGeminiYoutubeAnalysis(trimmed, geminiKey);
-        setReport(null);
+        setTrackA(null);
+        setTrackB(null);
         setYoutubeReport(ytRes);
         setAnalyzedUrl(trimmed);
       } else {
         const fetchedFile = await fetchDirectAudioUrlAsFile(trimmed);
-        setSelectedFile(fetchedFile);
-        await runAnalysis(fetchedFile);
+        const targetSlot: AnalyzerTrackSlot = trackA && !trackB ? 'B' : 'A';
+        await analyzeIntoSlot(targetSlot, fetchedFile);
         setAnalyzedUrl(trimmed);
       }
     } catch (err) {
@@ -260,9 +600,8 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
   const handleStartRecording = async (mode: RecordSourceMode) => {
     setErrorMsg(null);
     setYoutubeReport(null);
-    // Pause any playing academy audio so it doesn't bleed into the recording
     if (playback.isPlaying) {
-      audioEngine.pauseCurrentToneSession();
+      audioEngine.togglePlayPause();
     }
 
     const recorder = new LiveAudioRecorder();
@@ -282,8 +621,8 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
           onAutoStop: (recordedFile) => {
             setIsRecording(false);
             recorderRef.current = null;
-            setSelectedFile(recordedFile);
-            void runAnalysis(recordedFile);
+            const targetSlot: AnalyzerTrackSlot = trackA && !trackB ? 'B' : 'A';
+            void analyzeIntoSlot(targetSlot, recordedFile);
           },
         },
         45
@@ -307,138 +646,11 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
       setErrorMsg('录制的音频过短或为空，请确保声音正在播放并至少录制 5 秒以上。');
       return;
     }
-    setSelectedFile(file);
-    await runAnalysis(file);
+    const targetSlot: AnalyzerTrackSlot = trackA && !trackB ? 'B' : 'A';
+    await analyzeIntoSlot(targetSlot, file);
   };
 
-  // Spacebar shortcut for play/pause when a local report is loaded
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || !report) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      e.preventDefault();
-      if (playback.sourceKind === 'analyzer') {
-        audioEngine.togglePlayPause();
-      } else {
-        void audioEngine.playAnalyzedSong(0, report.bpm);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [report, playback.sourceKind]);
-
-  // High-DPI Interactive Waveform Canvas Rendering
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !report) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
-    const width = Math.max(300, Math.floor(rect.width));
-    const height = Math.max(140, Math.floor(rect.height));
-
-    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-    }
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, width, height);
-
-    ctx.fillStyle = '#11141B';
-    ctx.fillRect(0, 0, width, height);
-
-    const midY = height / 2;
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, midY);
-    ctx.lineTo(width, midY);
-    ctx.stroke();
-
-    report.segments.forEach((seg) => {
-      const x1 = (seg.startSec / report.durationSec) * width;
-      const x2 = (seg.endSec / report.durationSec) * width;
-      ctx.fillStyle = SEGMENT_STYLES[seg.type].bg;
-      ctx.globalAlpha = 0.35;
-      ctx.fillRect(x1, 0, Math.max(1, x2 - x1), height);
-    });
-    ctx.globalAlpha = 1;
-
-    const peaks = report.peaks;
-    const barCount = peaks.length;
-    const barStep = width / barCount;
-    const barWidth = Math.max(1.2, barStep * 0.68);
-    const playRatio =
-      report.durationSec > 0 ? currentSongTime / report.durationSec : 0;
-
-    for (let i = 0; i < barCount; i++) {
-      const ratio = i / barCount;
-      const timeAtBin = ratio * report.durationSec;
-      const seg =
-        report.segments.find(
-          (s) => timeAtBin >= s.startSec && timeAtBin <= s.endSec
-        ) || report.segments[0];
-      const segColor = seg ? SEGMENT_STYLES[seg.type].stroke : '#10B981';
-
-      const amp = Math.max(0.04, peaks[i]);
-      const halfH = amp * (height * 0.43);
-      const x = i * barStep;
-
-      const isPlayed = ratio <= playRatio && playback.sourceKind === 'analyzer';
-      ctx.fillStyle = segColor;
-      ctx.globalAlpha = isPlayed ? 0.98 : 0.48;
-      ctx.fillRect(x, midY - halfH, barWidth, halfH * 2);
-    }
-
-    if (playback.sourceKind === 'analyzer') {
-      const px = Math.max(0, Math.min(width, playRatio * width));
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#E8ECF2';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, height);
-      ctx.stroke();
-
-      ctx.fillStyle = '#E8ECF2';
-      ctx.beginPath();
-      ctx.arc(px, 6, 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.restore();
-  }, [report, currentSongTime, playback.sourceKind]);
-
-  const handleWaveformClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!report || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const targetSec = ratio * report.durationSec;
-    void audioEngine.playAnalyzedSong(targetSec, report.bpm);
-  };
-
-  const handleJumpSegment = (seg: SongSegment) => {
-    if (!report) return;
-    void audioEngine.playAnalyzedSong(seg.startSec, report.bpm);
-  };
-
-  const handleCopyPrompt = async (
-    text: string,
-    target: 'local' | 'ai'
-  ) => {
+  const handleCopyPrompt = async (text: string, target: 'local' | 'ai') => {
     try {
       await navigator.clipboard.writeText(text);
       if (target === 'ai') {
@@ -454,7 +666,8 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
   };
 
   const handleRunGemini = async () => {
-    if (!selectedFile) {
+    const targetFile = (activeSlot === 'B' ? trackB?.file : trackA?.file) || trackA?.file || trackB?.file;
+    if (!targetFile) {
       setAiError('请先上传或录制一段音频再启动 AI 深度听歌。');
       return;
     }
@@ -462,7 +675,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
     setAiError(null);
     setIsAiLoading(true);
     try {
-      const res = await runGeminiAudioDeepAnalysis(selectedFile, geminiKey);
+      const res = await runGeminiAudioDeepAnalysis(targetFile, geminiKey);
       setAiResult(res);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'AI 深度听歌分析失败，请重试。');
@@ -472,18 +685,43 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
   };
 
   const modeIndex = inputMode === 'file' ? 0 : inputMode === 'url' ? 1 : 2;
+  const singleSegShort = singleReport
+    ? getSegmentShortNameAtTime(singleReport.segments, singleSongTime)
+    : '';
 
   return (
     <section className="space-y-8">
+      {/* Hidden File Inputs for Slot A & Slot B */}
+      <input
+        ref={fileInputARef}
+        type="file"
+        accept=".mp3,.wav,.m4a,.flac,.aac,.ogg,audio/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void analyzeIntoSlot('A', f);
+        }}
+      />
+      <input
+        ref={fileInputBRef}
+        type="file"
+        accept=".mp3,.wav,.m4a,.flac,.aac,.ogg,audio/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void analyzeIntoSlot('B', f);
+        }}
+      />
+
       {/* Header + 3-Mode Segmented Control */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#E8ECF2]">
-            歌曲智能分析仪
+            歌曲分析
           </h1>
           <p className="text-[14px] text-[#9AA3B2] mt-2 max-w-2xl leading-relaxed">
-            支持本地上传、粘贴 YouTube / 音频直链，或直接边放边录 20–30 秒，
-            一键看透高燃电音的波形起伏、BPM 速度、三频比例与 Drop 结构。
+            上传 1 首歌秒看波形结构、BPM 与三频配方；再拖入第 2 首歌自动进入双曲镜像 A/B 对比，
+            支持高潮对齐与响度拉平盲测。
           </p>
         </div>
 
@@ -529,127 +767,280 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
         </div>
       </div>
 
-      {/* Input Card Area (Switches cleanly between File / URL / Live Record) */}
-      <div className="studio-card p-6 space-y-5">
-        {/* === MODE 1: LOCAL FILE UPLOAD === */}
+      {/* === TOP INPUT CARD AREA === */}
+      <div className="studio-card p-5 sm:p-6 space-y-4">
+        {/* === MODE 1: SEAMLESS 0 -> 1 -> 2 FILE UPLOAD FLOW === */}
         {inputMode === 'file' && (
           <>
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                const dropped = e.dataTransfer.files?.[0];
-                if (dropped) handleAcceptFile(dropped);
-              }}
-              onClick={() => fileInputRef.current?.click()}
-              className={`rounded-2xl border-2 border-dashed p-8 text-center theme-transition cursor-pointer ${
-                isDragging
-                  ? 'bg-[#20242E] border-[#10B981]'
-                  : 'bg-[#12151C] hover:bg-[#191D26] hover:border-[#10B981]/50'
-              }`}
-              style={{
-                borderColor: isDragging
-                  ? '#10B981'
-                  : selectedFile
-                    ? 'rgba(16, 185, 129, 0.4)'
-                    : 'rgba(255, 255, 255, 0.14)',
-              }}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".mp3,.wav,.m4a,audio/*"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleAcceptFile(f);
-                }}
-              />
-
-              <div className="w-12 h-12 mx-auto rounded-2xl flex items-center justify-center mb-4 bg-[#20242E] border border-white/[0.06] text-[#9AA3B2]">
-                {selectedFile ? (
-                  <FileAudio className="w-6 h-6" />
-                ) : (
-                  <UploadCloud className="w-6 h-6" />
-                )}
-              </div>
-
-              {selectedFile ? (
-                <div className="space-y-1">
-                  <div className="text-[16px] font-semibold text-[#E8ECF2]">
-                    已选择：{selectedFile.name}
+            {/* State 0: No tracks uploaded yet */}
+            {!trackA && !trackB && (
+              <div className="space-y-4">
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragTarget('empty');
+                  }}
+                  onDragLeave={() => setDragTarget(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragTarget(null);
+                    const dropped = e.dataTransfer.files?.[0];
+                    if (dropped) void analyzeIntoSlot('A', dropped);
+                  }}
+                  onClick={() => fileInputARef.current?.click()}
+                  className={`rounded-2xl border-2 border-dashed p-8 text-center theme-transition cursor-pointer ${
+                    dragTarget === 'empty'
+                      ? 'bg-[#20242E] border-[#10B981]'
+                      : 'bg-[#12151C] border-white/[0.14] hover:bg-[#191D26] hover:border-[#10B981]/50'
+                  }`}
+                >
+                  <div className="w-12 h-12 mx-auto rounded-2xl flex items-center justify-center mb-4 bg-[#20242E] border border-white/[0.06] text-[#9AA3B2]">
+                    <UploadCloud className="w-6 h-6" />
                   </div>
-                  <div className="text-[12px] text-[#9AA3B2] tabular-nums">
-                    文件大小：{(selectedFile.size / (1024 * 1024)).toFixed(2)} MB · 点击此处可更换文件
+                  <div className="space-y-1.5">
+                    <div className="text-[16px] font-semibold text-[#E8ECF2]">
+                      拖拽本地歌曲到这里，或点击选择音频文件
+                    </div>
+                    <div className="text-[13px] text-[#9AA3B2]">
+                      支持 MP3 / WAV / M4A / FLAC 本地离线解析 · 选完即刻拆解
+                      <span className="hidden sm:inline">
+                        ，按{' '}
+                        <kbd className="px-1.5 py-0.5 rounded bg-[#20242E] text-[#E8ECF2] text-[11px] border border-white/10">
+                          Space 空格键
+                        </kbd>{' '}
+                        播放/暂停
+                      </span>
+                    </div>
                   </div>
                 </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <div className="text-[16px] font-semibold text-[#E8ECF2]">
-                    拖拽本地歌曲到这里，或点击选择音频文件
-                  </div>
-                  <div className="text-[13px] text-[#9AA3B2]">
-                    支持 MP3 / WAV / M4A 本地离线解析 · 解码完成后可按键盘{' '}
-                    <kbd className="px-1.5 py-0.5 rounded bg-[#20242E] text-[#E8ECF2] text-[11px] border border-white/10">
-                      Space 空格键
-                    </kbd>{' '}
-                    快捷播放/暂停
-                  </div>
-                </div>
-              )}
-            </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => void handleLoadBuiltInSample()}
-                disabled={isAnalyzing || isGeneratingSample}
-                className="btn-studio inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer"
-              >
-                {isGeneratingSample && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>没有现成音频？一键生成 128 BPM 电音示例试测</span>
-              </button>
-
-              {(() => {
-                const isFileAnalyzed = Boolean(
-                  !isAnalyzing &&
-                    selectedFile &&
-                    report &&
-                    report.fileName === selectedFile.name &&
-                    report.fileSizeBytes === selectedFile.size
-                );
-                if (isFileAnalyzed) {
-                  return (
-                    <button
-                      type="button"
-                      onClick={handleClearAll}
-                      className="btn-studio-danger inline-flex items-center gap-1.5 px-6 py-2.5 rounded-xl text-[13px] cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                      <span>清除分析结果</span>
-                    </button>
-                  );
-                }
-                return (
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
-                    onClick={() => selectedFile && void runAnalysis(selectedFile)}
-                    disabled={!selectedFile || isAnalyzing}
-                    className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer ${
-                      selectedFile && !isAnalyzing ? 'btn-studio-active' : 'btn-studio'
-                    }`}
+                    onClick={() => void handleLoadBuiltInSample('A')}
+                    disabled={analyzingSlot !== null || generatingSampleSlot !== null}
+                    className="btn-studio inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer"
                   >
-                    {isAnalyzing && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>{isAnalyzing ? '正在离线解码与 FFT 频谱分析...' : '开始拆解'}</span>
+                    {generatingSampleSlot === 'A' && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>没有现成音频？一键生成 128 BPM 电音示例试测</span>
                   </button>
-                );
-              })()}
-            </div>
+                </div>
+              </div>
+            )}
+
+            {/* State 1: 1 Track Uploaded (Track A Status Bar + Right Dashed "+ 上传第 2 首歌曲进行对比") */}
+            {singleTrack && !isDualMode && (
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                {/* Left: Uploaded Track A Compact Status Bar */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragTarget('A');
+                  }}
+                  onDragLeave={() => setDragTarget(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragTarget(null);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) void analyzeIntoSlot('A', f);
+                  }}
+                  className={`md:col-span-7 p-4 rounded-2xl bg-[#12151C] border flex flex-col justify-between gap-3 theme-transition ${
+                    dragTarget === 'A' ? 'border-[#10B981]' : 'border-white/[0.08]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-[#20242E] border border-white/[0.06] flex items-center justify-center shrink-0 text-[#34D399]">
+                      <FileAudio className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[14px] font-semibold text-[#E8ECF2] truncate">
+                          {singleTrack.report.fileName}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[#9AA3B2] mt-1 tabular-nums">
+                        <span>{formatTime(singleTrack.report.durationSec)}</span>
+                        <span>·</span>
+                        <span className="text-[#34D399] font-medium">
+                          {singleTrack.report.bpm} BPM
+                        </span>
+                        <span>·</span>
+                        <span>{(singleTrack.file.size / (1024 * 1024)).toFixed(2)} MB</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => fileInputARef.current?.click()}
+                      disabled={analyzingSlot !== null}
+                      className="btn-studio inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>更换</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveSlot(singleTrack.slot)}
+                      disabled={analyzingSlot !== null}
+                      className="btn-studio inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>移除</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right: Dashed Secondary Card "+ 上传第 2 首歌曲进行对比" */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragTarget('B');
+                  }}
+                  onDragLeave={() => setDragTarget(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragTarget(null);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) void analyzeIntoSlot('B', f);
+                  }}
+                  onClick={() => fileInputBRef.current?.click()}
+                  className={`md:col-span-5 p-4 rounded-2xl border-2 border-dashed flex flex-col justify-center items-center text-center gap-2 theme-transition cursor-pointer ${
+                    dragTarget === 'B'
+                      ? 'bg-[#20242E] border-[#10B981]'
+                      : 'bg-[#12151C]/70 border-white/[0.14] hover:bg-[#191D26] hover:border-[#10B981]/55'
+                  }`}
+                >
+                  <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#E8ECF2]">
+                    <Plus className="w-4 h-4 text-[#34D399]" />
+                    <span>上传第 2 首歌曲进行对比</span>
+                  </div>
+                  <p className="text-[11px] text-[#9AA3B2]">
+                    拖入或点击上传后，自动切换双曲镜像 A/B 对比视图
+                  </p>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleLoadBuiltInSample('B');
+                    }}
+                    disabled={analyzingSlot !== null || generatingSampleSlot !== null}
+                    className="btn-studio mt-0.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[11px] font-medium cursor-pointer"
+                  >
+                    {generatingSampleSlot === 'B' && (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    )}
+                    <span>或一键生成 140 BPM 对比示例</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* State 2: 2 Tracks Uploaded (Compact Side-by-Side Cyan A & Amber B Identity Cards) */}
+            {isDualMode && trackA && trackB && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {(
+                  [
+                    {
+                      slot: 'A' as const,
+                      entry: trackA,
+                      color: '#10B981',
+                      textColor: '#34D399',
+                      border: 'rgba(16, 185, 129, 0.38)',
+                      inputRef: fileInputARef,
+                    },
+                    {
+                      slot: 'B' as const,
+                      entry: trackB,
+                      color: '#F59E0B',
+                      textColor: '#F59E0B',
+                      border: 'rgba(245, 158, 11, 0.38)',
+                      inputRef: fileInputBRef,
+                    },
+                  ]
+                ).map(({ slot, entry, color, textColor, border, inputRef }) => {
+                  const isActiveCard = activeSlot === slot;
+                  return (
+                    <div
+                      key={slot}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragTarget(slot);
+                      }}
+                      onDragLeave={() => setDragTarget(null)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragTarget(null);
+                        const f = e.dataTransfer.files?.[0];
+                        if (f) void analyzeIntoSlot(slot, f);
+                      }}
+                      style={{
+                        borderColor:
+                          dragTarget === slot
+                            ? '#10B981'
+                            : isActiveCard
+                              ? border
+                              : 'rgba(255, 255, 255, 0.08)',
+                      }}
+                      className="p-4 rounded-2xl bg-[#12151C] border flex flex-col justify-between gap-3 theme-transition"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          className="w-8 h-8 rounded-xl flex items-center justify-center text-[13px] font-bold shrink-0 theme-transition"
+                          style={{
+                            backgroundColor: isActiveCard ? color : 'rgba(255, 255, 255, 0.08)',
+                            color: isActiveCard ? '#0F1115' : '#9AA3B2',
+                          }}
+                        >
+                          {slot}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[14px] font-semibold text-[#E8ECF2] truncate">
+                            {entry.report.fileName}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#9AA3B2] mt-1 tabular-nums">
+                            <span>{formatTime(entry.report.durationSec)}</span>
+                            <span>·</span>
+                            <span style={{ color: textColor }} className="font-semibold">
+                              {entry.report.bpm} BPM
+                            </span>
+                            <span>·</span>
+                            <span>{(entry.file.size / (1024 * 1024)).toFixed(2)} MB</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.05]">
+                        <span className="text-[11px] text-[#9AA3B2]">
+                          {isActiveCard ? '当前监听曲目' : '拖拽音频到此卡可更换'}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => inputRef.current?.click()}
+                            disabled={analyzingSlot !== null}
+                            className="btn-studio inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>更换</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSlot(slot)}
+                            disabled={analyzingSlot !== null}
+                            className="btn-studio inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>移除</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 
@@ -687,10 +1078,10 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               {(() => {
                 const isUrlAnalyzed = Boolean(
                   !isParsingUrl &&
-                    !isAnalyzing &&
+                    analyzingSlot === null &&
                     analyzedUrl &&
                     analyzedUrl === mediaUrl.trim() &&
-                    (youtubeReport || report)
+                    (youtubeReport || trackA || trackB)
                 );
                 if (isUrlAnalyzed) {
                   return (
@@ -708,14 +1099,14 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleAnalyzeMediaUrl()}
-                    disabled={isParsingUrl || isAnalyzing || !mediaUrl.trim()}
+                    disabled={isParsingUrl || analyzingSlot !== null || !mediaUrl.trim()}
                     className={`px-6 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer shrink-0 inline-flex items-center justify-center gap-2 ${
-                      mediaUrl.trim() && !isParsingUrl && !isAnalyzing
+                      mediaUrl.trim() && !isParsingUrl && analyzingSlot === null
                         ? 'btn-studio-active'
                         : 'btn-studio'
                     }`}
                   >
-                    {(isParsingUrl || isAnalyzing) && (
+                    {(isParsingUrl || analyzingSlot !== null) && (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     )}
                     <span>
@@ -730,7 +1121,6 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               })()}
             </div>
 
-            {/* Contextual hint when YouTube URL detected */}
             {detectedYoutube && (
               <div className="p-3.5 rounded-xl bg-[#12151C] border border-white/[0.08] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
@@ -756,7 +1146,6 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               </div>
             )}
 
-            {/* Friendly shortcut when user pastes NetEase/QQ/Bilibili/Spotify link */}
             {unsupportedPlatform && (
               <div className="p-4 rounded-xl bg-[#12151C] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-[12px] text-[#9AA3B2] leading-relaxed">
@@ -790,7 +1179,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                   通吃网易云 / QQ 音乐 / B 站 / Apple Music / Spotify！建议从「蓄力段」开始录到「副歌 Drop」约 20 秒，停录立刻出完整波形、实测 BPM 与三频报告。
                 </p>
               </div>
-              {!isRecording && !isAnalyzing && report && (
+              {!isRecording && analyzingSlot === null && (trackA || trackB) && (
                 <button
                   type="button"
                   onClick={handleClearAll}
@@ -804,10 +1193,9 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
 
             {!isRecording ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Option A: Desktop Tab High-Def Digital Capture */}
                 <button
                   type="button"
-                  disabled={!supportsTabCapture || isAnalyzing}
+                  disabled={!supportsTabCapture || analyzingSlot !== null}
                   onClick={() => void handleStartRecording('tab')}
                   className="btn-studio p-5 rounded-2xl text-left flex flex-col justify-between gap-3 cursor-pointer"
                 >
@@ -825,10 +1213,9 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                   </div>
                 </button>
 
-                {/* Option B: Mic Capture (Mobile & Desktop) */}
                 <button
                   type="button"
-                  disabled={isAnalyzing}
+                  disabled={analyzingSlot !== null}
                   onClick={() => void handleStartRecording('mic')}
                   className="btn-studio p-5 rounded-2xl text-left flex flex-col justify-between gap-3 cursor-pointer"
                 >
@@ -847,7 +1234,6 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                 </button>
               </div>
             ) : (
-              /* Active Live Recording Panel */
               <div className="p-5 rounded-2xl bg-[#11141B] border border-[#10B981]/45 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
@@ -861,7 +1247,6 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                   </span>
                 </div>
 
-                {/* Live 20-bar Bouncing Recording Visualizer */}
                 <div className="h-16 px-3 py-2 rounded-xl bg-[#0F1115] border border-white/[0.06] flex items-center gap-1">
                   {recordBars.map((val, i) => (
                     <span
@@ -897,13 +1282,13 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
         )}
 
         {/* Decoding Progress / Error Banner */}
-        {(isAnalyzing || isParsingUrl) && (
+        {(analyzingSlot !== null || isParsingUrl) && (
           <div className="p-4 rounded-xl bg-[#20242E] border border-white/[0.08] flex items-center gap-3 text-[13px] text-[#E8ECF2]">
             <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#9AA3B2]" />
             <span>
               {isParsingUrl && detectedYoutube
                 ? 'Gemini 多模态模型正在完整聆听该 YouTube 视频的编曲、BPM、调式与段落结构，通常需要 10–25 秒...'
-                : '正在通过浏览器原生 Web Audio API 提取能量波形、测算 BPM 节拍周期与低/中/高频谱分布，请稍候...'}
+                : `正在离线解码曲目 ${analyzingSlot ?? ''}，计算能量波形、高频质心蓄力段与三频分布...`}
             </span>
           </div>
         )}
@@ -919,38 +1304,55 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
       {/* === INTERACTIVE YOUTUBE BREAKDOWN REPORT === */}
       {youtubeReport && <YoutubeReportPanel report={youtubeReport} />}
 
-      {/* === LOCAL WEB AUDIO ANALYSIS REPORT (Uploaded File / Direct Audio URL / Live Recording) === */}
-      {report && (
+      {/* === AUTOMATIC DUAL-TRACK A/B COMPARISON VIEW (2 Tracks Loaded) === */}
+      {isDualMode && trackA && trackB && (
+        <DualComparisonView
+          trackA={trackA}
+          trackB={trackB}
+          activeSlot={activeSlot}
+          alignMode={alignMode}
+          onChangeAlignMode={setAlignMode}
+          dropAlign={dropAlign}
+          onToggleDropAlign={handleToggleDropAlign}
+          loudnessMatch={loudnessMatch}
+          onToggleLoudnessMatch={() => setLoudnessMatch((v) => !v)}
+          vocalSettings={vocalSettings}
+          onChangeVocalSettings={setVocalSettings}
+          canRunAiStems={canRunAiStems}
+          playback={playback}
+          onPlaySlotAt={(slot, sec) => playSlotAt(slot, sec)}
+          onTogglePlayPause={handleTogglePlayPause}
+          onSwitchSlot={handleSwitchAB}
+        />
+      )}
+
+      {/* === STREAMLINED SINGLE-TRACK ANALYSIS VIEW (1 Track Loaded) === */}
+      {!isDualMode && singleReport && singleTrack && (
         <div className="space-y-6">
-          {/* 1. Interactive Energy Waveform + Clickable Section Badges */}
+          {/* 1. Streamlined Energy Waveform (Amber Build-up, <60px hidden labels + Tooltip, NO redundant chips!) */}
           <div className="studio-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-bold text-[#E8ECF2] flex items-center gap-2">
+                <h2 className="text-lg font-bold text-[#E8ECF2] flex flex-wrap items-center gap-2">
                   <span>可交互能量波形图</span>
                   <span className="text-[12px] font-normal text-[#9AA3B2] tabular-nums">
-                    ({formatTime(currentSongTime)} / {formatTime(report.durationSec)})
+                    ({formatTime(singleSongTime)} / {formatTime(singleReport.durationSec)} ·{' '}
+                    <span className="text-[#E8ECF2]/90 font-medium">{singleSegShort}</span>)
                   </span>
                 </h2>
                 <p className="text-[12px] text-[#9AA3B2] mt-0.5">
-                  点击波形任意位置即可跳转播放，或直接点击段落按钮空降到高潮 Drop。
+                  点击上方段落色条或波形任意位置直接跳播；鼠标悬停色条可查看精确时间戳。
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={() => {
-                  if (playback.sourceKind === 'analyzer') {
-                    audioEngine.togglePlayPause();
-                  } else {
-                    void audioEngine.playAnalyzedSong(0, report.bpm);
-                  }
-                }}
+                onClick={handleTogglePlayPause}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-medium cursor-pointer ${
-                  isThisSongPlaying ? 'btn-studio-active' : 'btn-studio'
+                  isSingleSongPlaying ? 'btn-studio-active' : 'btn-studio'
                 }`}
               >
-                {isThisSongPlaying ? (
+                {isSingleSongPlaying ? (
                   <>
                     <Pause className="w-3.5 h-3.5 fill-current" />
                     <span>暂停（空格）</span>
@@ -964,85 +1366,60 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               </button>
             </div>
 
-            {/* Segment Legend */}
+            {/* Segment Legend (Gray Intro / Amber Build-up / Green Drop) */}
             <div className="flex flex-wrap items-center gap-4 text-[12px] text-[#9AA3B2]">
               {(['intro-breakdown', 'buildup', 'drop'] as SongSegmentType[]).map((type) => (
                 <div key={type} className="flex items-center gap-1.5">
                   <span
                     className="w-2.5 h-2.5 rounded-sm"
-                    style={{ backgroundColor: SEGMENT_STYLES[type].stroke }}
+                    style={{ backgroundColor: SEGMENT_PALETTE[type].stroke }}
                   />
-                  <span>{SEGMENT_STYLES[type].badge}</span>
+                  <span>{SEGMENT_PALETTE[type].badge}</span>
                 </div>
               ))}
             </div>
 
-            {/* Clickable Proportional Section Strip Above Waveform (Desktop/Tablet) */}
-            <div className="hidden sm:flex w-full gap-1 overflow-hidden">
-              {report.segments.map((seg) => {
-                const widthPct =
-                  ((seg.endSec - seg.startSec) / Math.max(0.1, report.durationSec)) * 100;
-                const styleInfo = SEGMENT_STYLES[seg.type];
-                const isActiveSeg =
-                  playback.sourceKind === 'analyzer' &&
-                  currentSongTime >= seg.startSec &&
-                  currentSongTime <= seg.endSec;
-
-                return (
-                  <button
-                    key={seg.id}
-                    type="button"
-                    onClick={() => handleJumpSegment(seg)}
-                    style={{
-                      width: `${Math.max(4, widthPct)}%`,
-                      backgroundColor: isActiveSeg ? 'rgba(16, 185, 129, 0.22)' : styleInfo.bg,
-                      borderColor: isActiveSeg ? '#10B981' : 'rgba(255,255,255,0.08)',
-                    }}
-                    className="px-2 py-1.5 rounded-lg border text-left truncate theme-transition cursor-pointer hover:border-[#10B981]/60"
-                    title={`点击跳转试听：${seg.label} (${formatTime(seg.startSec)}–${formatTime(
-                      seg.endSec
-                    )})`}
-                  >
-                    <div
-                      className="text-[11px] font-semibold truncate"
-                      style={{ color: seg.type === 'intro-breakdown' ? '#CBD5E1' : styleInfo.stroke }}
-                    >
-                      {styleInfo.short}
-                    </div>
-                    <div className="text-[10px] text-[#9AA3B2] tabular-nums truncate">
-                      {formatTime(seg.startSec)}–{formatTime(seg.endSec)}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            {/* Smart Segment Strip (<60px hides text, desktop hover Tooltip) */}
+            <SegmentStrip
+              segments={singleReport.segments}
+              trackDurationSec={singleReport.durationSec}
+              currentTimeSec={singleSongTime}
+              isTrackActive={playback.sourceKind === 'analyzer'}
+              tooltipPlacement="top"
+              onSelectSegment={(seg: SongSegment) => playSlotAt(singleTrack.slot, seg.startSec, false)}
+            />
 
             {/* Interactive High-DPI Waveform Canvas */}
             <div className="rounded-xl overflow-hidden border border-white/[0.08]">
-              <canvas
-                ref={canvasRef}
-                onClick={handleWaveformClick}
-                className="w-full h-40 sm:h-44 block cursor-pointer"
-                aria-label="歌曲能量波形图，点击可跳转播放"
+              <WaveformCanvas
+                report={singleReport}
+                currentTimeSec={singleSongTime}
+                isTrackActive={playback.sourceKind === 'analyzer'}
+                heightClassName="h-40 sm:h-44"
+                onSeek={(sec) => playSlotAt(singleTrack.slot, sec, false)}
               />
             </div>
 
-            {/* Quick Segment Jump Chips */}
-            <div className="flex flex-wrap gap-2 pt-1">
-              {report.segments.map((seg, i) => {
-                const st = SEGMENT_STYLES[seg.type];
-                return (
-                  <button
-                    key={seg.id}
-                    type="button"
-                    onClick={() => handleJumpSegment(seg)}
-                    className="btn-studio px-3 py-1 rounded-xl text-[11px] cursor-pointer tabular-nums"
-                  >
-                    #{i + 1} {st.badge} · {formatTime(seg.startSec)}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Phase 2: Adaptive Single-Entry (Desktop AI 4-Stem OR Mobile/Fallback Vocal Reducer) */}
+            <VocalAndStemPanel
+              isMobile={isMobile}
+              canRunAiStems={canRunAiStems}
+              probeDone={probeDone}
+              unavailableReason={unavailableReason}
+              trackChannels={singleReport.channels}
+              vocalSettings={vocalSettings}
+              onChangeVocalSettings={setVocalSettings}
+              modelCached={modelCached}
+              stemProgress={stemProgress}
+              stemError={stemError}
+              stemsReady={stemsReady}
+              stemMixer={stemMixer}
+              activePreset={activePreset}
+              onStartStemSeparation={() => void handleStartStemSeparation()}
+              onCancelStemSeparation={handleCancelStemSeparation}
+              onChangeStemMixer={handleChangeStemMixer}
+              onReleaseStems={releaseAllStems}
+            />
           </div>
 
           {/* 2. Core Metrics Dashboard */}
@@ -1051,15 +1428,15 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               <div className="text-[12px] text-[#9AA3B2]">实测速度（BPM）</div>
               <div className="flex items-baseline gap-2">
                 <span className="text-3xl font-bold text-[#E8ECF2] tabular-nums">
-                  {report.bpm}
+                  {singleReport.bpm}
                 </span>
                 <span className="text-[12px] text-[#9AA3B2]">拍/分钟</span>
               </div>
               <div className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10B981]/14 text-[#34D399]">
-                {report.bpmCategory}
+                {singleReport.bpmCategory}
               </div>
               <p className="text-[12px] text-[#9AA3B2] leading-snug">
-                {report.bpmCategoryNote}
+                {singleReport.bpmCategoryNote}
               </p>
             </div>
 
@@ -1069,17 +1446,17 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                 {[
                   {
                     label: '低频（底鼓/Sub）',
-                    val: report.frequencyBands.low,
+                    val: singleReport.frequencyBands.low,
                     color: '#10B981',
                   },
                   {
                     label: '中频（钢琴/吉他/主音）',
-                    val: report.frequencyBands.mid,
+                    val: singleReport.frequencyBands.mid,
                     color: '#34D399',
                   },
                   {
                     label: '高频（白噪声/泛音亮度）',
-                    val: report.frequencyBands.high,
+                    val: singleReport.frequencyBands.high,
                     color: '#64748B',
                   },
                 ].map((band) => (
@@ -1105,21 +1482,21 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               <div className="text-[12px] text-[#9AA3B2]">反差与爆发力评分</div>
               <div className="flex items-baseline gap-2">
                 <span className="text-3xl font-bold text-[#E8ECF2] tabular-nums">
-                  {report.explosivenessScore}
+                  {singleReport.explosivenessScore}
                 </span>
                 <span className="text-[12px] text-[#9AA3B2] tabular-nums">/ 100</span>
               </div>
               <div className="h-2 rounded-full bg-[#0F1115] overflow-hidden">
                 <div
                   className="h-full rounded-full bg-[#10B981]"
-                  style={{ width: `${report.explosivenessScore}%` }}
+                  style={{ width: `${singleReport.explosivenessScore}%` }}
                 />
               </div>
-              <div className="text-[12px] font-medium text-[#34D399]">
-                {report.explosivenessLabel}
+              <div className="text-[12px] text-[#E8ECF2]/85 leading-snug">
+                {singleReport.explosivenessLabel}
               </div>
               <p className="text-[11px] text-[#9AA3B2] tabular-nums">
-                高潮 vs 安静区响度反差约 {report.dynamicContrastDb} dB
+                高潮 vs 安静区响度反差约 {singleReport.dynamicContrastDb} dB
               </p>
             </div>
 
@@ -1127,18 +1504,18 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               <div className="text-[12px] text-[#9AA3B2]">侧链 / 律动泵感指标</div>
               <div className="flex items-baseline gap-2">
                 <span className="text-3xl font-bold text-[#E8ECF2] tabular-nums">
-                  {report.pumpScore}
+                  {singleReport.pumpScore}
                 </span>
                 <span className="text-[12px] text-[#9AA3B2] tabular-nums">/ 100</span>
               </div>
               <div className="h-2 rounded-full bg-[#0F1115] overflow-hidden">
                 <div
                   className="h-full rounded-full bg-[#10B981]"
-                  style={{ width: `${report.pumpScore}%` }}
+                  style={{ width: `${singleReport.pumpScore}%` }}
                 />
               </div>
               <p className="text-[12px] text-[#E8ECF2]/85 leading-snug">
-                {report.pumpLabel}
+                {singleReport.pumpLabel}
               </p>
             </div>
           </div>
@@ -1151,33 +1528,22 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               </h2>
               <div className="flex flex-wrap items-center gap-2 mt-1.5">
                 <span className="text-[12px] text-[#9AA3B2]">最接近学院流派：</span>
-                {report.matchedGenreIds.map((gid, idx) => (
+                {singleReport.matchedGenreIds.map((gid, idx) => (
                   <button
                     key={gid}
                     type="button"
                     onClick={() => onSelectGenre(gid)}
                     className="btn-studio px-2.5 py-0.5 rounded-xl text-[12px] font-medium cursor-pointer"
                   >
-                    {report.matchedGenreNames[idx]}
+                    {singleReport.matchedGenreNames[idx]}
                   </button>
                 ))}
               </div>
             </div>
 
             <p className="text-[14px] text-[#E8ECF2] leading-relaxed bg-[#13161D] p-4 rounded-xl border border-white/[0.06]">
-              {report.diagnosisSummary}
+              {singleReport.diagnosisSummary}
             </p>
-
-            <ul className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[13px] text-[#9AA3B2]">
-              {report.diagnosisBullets.map((b, i) => (
-                <li
-                  key={i}
-                  className="p-3 rounded-xl bg-[#171A21] border border-white/[0.05] leading-relaxed"
-                >
-                  {b}
-                </li>
-              ))}
-            </ul>
 
             <div className="p-4 rounded-xl bg-[#0F1115] border border-white/[0.08] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1186,7 +1552,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => void handleCopyPrompt(report.sunoPromptDraft, 'local')}
+                  onClick={() => void handleCopyPrompt(singleReport.sunoPromptDraft, 'local')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium cursor-pointer ${
                     copiedPrompt ? 'btn-studio-active' : 'btn-studio'
                   }`}
@@ -1205,14 +1571,14 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                 </button>
               </div>
               <p className="text-[12px] font-mono text-[#9AA3B2] leading-relaxed select-all">
-                {report.sunoPromptDraft}
+                {singleReport.sunoPromptDraft}
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* 4. Optional Collapsible Enhancement Panel: Gemini AI Deep Listening for Uploaded / Recorded Audio */}
+      {/* 4. Optional Collapsible Enhancement Panel: Gemini AI Deep Listening */}
       <div className="studio-card overflow-hidden">
         <button
           type="button"
@@ -1250,7 +1616,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
               <button
                 type="button"
                 onClick={() => void handleRunGemini()}
-                disabled={isAiLoading || !selectedFile || !geminiKey.trim()}
+                disabled={isAiLoading || (!trackA && !trackB) || !geminiKey.trim()}
                 className="btn-studio px-5 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer flex items-center justify-center gap-2 shrink-0"
               >
                 {isAiLoading && <Loader2 className="w-4 h-4 animate-spin" />}

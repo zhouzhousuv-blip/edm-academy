@@ -18,31 +18,31 @@ interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   {
     id: 'genres',
-    label: '高燃流派图谱',
+    label: '流派图谱',
     shortDesc: '5 大电音情绪 Demo',
     icon: Compass,
   },
   {
     id: 'instruments',
-    label: '乐器与音色百科',
+    label: '乐器百科',
     shortDesc: '7 种核心声音图鉴',
     icon: Piano,
   },
   {
     id: 'lab',
-    label: '术语与高潮实验室',
+    label: '互动实验室',
     shortDesc: '开关听懂 Drop 逻辑',
     icon: Sliders,
   },
   {
     id: 'analyzer',
-    label: '歌曲智能分析仪',
+    label: '歌曲分析',
     shortDesc: '上传 / 链接 / 边放边录',
     icon: AudioWaveform,
   },
   {
     id: 'prompts',
-    label: 'AI 提示词积木',
+    label: 'AI提示词',
     shortDesc: 'Suno 纯音乐配方',
     icon: Sparkles,
   },

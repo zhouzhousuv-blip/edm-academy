@@ -136,6 +136,9 @@ export interface SongAnalysisReport {
   bpmCategoryNote: string;
   peaks: number[]; // normalized 0..1 for waveform display (~320 bins)
   rmsCurve: number[]; // normalized 0..1 energy curve aligned with peaks
+  avgRms: number; // gated linear RMS loudness (0..1) for A/B loudness matching
+  avgRmsDb: number; // gated average loudness in dBFS
+  firstDropSec: number | null; // start time of first detected Drop (or null)
   segments: SongSegment[];
   dropCount: number;
   frequencyBands: {
@@ -153,6 +156,15 @@ export interface SongAnalysisReport {
   diagnosisSummary: string;
   diagnosisBullets: string[];
   sunoPromptDraft: string;
+}
+
+export type AnalyzerTrackSlot = 'A' | 'B';
+
+export interface AnalyzedTrackEntry {
+  slot: AnalyzerTrackSlot;
+  file: File;
+  buffer: AudioBuffer;
+  report: SongAnalysisReport;
 }
 
 export interface GeminiDeepAnalysis {

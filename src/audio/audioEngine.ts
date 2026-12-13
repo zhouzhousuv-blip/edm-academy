@@ -1,6 +1,25 @@
 import * as Tone from 'tone';
-import { AudioSourceKind, InstrumentId, PlaybackState } from '../types/edm';
+import { AnalyzerTrackSlot, AudioSourceKind, InstrumentId, PlaybackState } from '../types/edm';
+import { detectDeviceCapability } from '../utils/deviceCapability';
 import { masterBus } from './masterBus';
+import { SongEffectBus, SongEffectProcessor } from './songPlayerBus';
+import {
+  createDefaultStemMixerState,
+  StemMixerBus,
+  StemMixerState,
+} from './stemMixerBus';
+import { SeparatedStemBuffers } from './stemSeparator';
+import { MidSideVocalReducer, VocalReducerSettings } from './vocalReducer';
+
+interface AnalyzerTrackBuffer {
+  buffer: AudioBuffer;
+  title: string;
+  bpm: number | null;
+  avgRms: number;
+  instruments: InstrumentId[];
+  miniPeaks: number[];
+  offsetSec: number;
+}
 
 type Listener = (state: PlaybackState) => void;
 
@@ -62,14 +81,24 @@ class GlobalAudioEngine {
   private oneShotFinished = false;
   private stopGeneration = 0;
 
-  // Uploaded song Web Audio playback state
-  private songBuffer: AudioBuffer | null = null;
-  private songSource: AudioBufferSourceNode | null = null;
-  private songGainNode: GainNode | null = null;
-  private songStartContextTime = 0;
-  private songOffsetSec = 0;
-  private songTitle = '';
-  private songInstruments: InstrumentId[] = ['kick-sub', 'supersaw-synth', 'reverb-piano'];
+  // Uploaded song Web Audio playback state (supports single track A + dual A/B comparison via SongEffectBus)
+  private songPlayerBus: SongEffectBus | null = null;
+  private songBusConnectedToMaster = false;
+  private vocalReducer: MidSideVocalReducer | null = null;
+  private vocalReducerSettings: VocalReducerSettings = { enabled: false, strength: 85 };
+
+  // Desktop single-track AI 4-Stem synchronized mixer state
+  private stemMixerBus: StemMixerBus | null = null;
+  private analyzerStems: SeparatedStemBuffers | null = null;
+  private stemMixerState: StemMixerState = createDefaultStemMixerState();
+
+  private analyzerTracks: Record<AnalyzerTrackSlot, AnalyzerTrackBuffer | null> = {
+    A: null,
+    B: null,
+  };
+  private activeAnalyzerSlot: AnalyzerTrackSlot = 'A';
+  private analyzerLoudnessMatch = false;
+  private activeAnalyzerRange: { startSec: number; endSec: number } | null = null;
 
   private state: PlaybackState = {
     isPlaying: false,
@@ -134,9 +163,11 @@ class GlobalAudioEngine {
     if (this.initialized && this.state.isPlaying) {
       masterBus.setVolume(clamped, 0.04);
     }
-    if (this.songGainNode && this.initialized) {
-      const ctx = Tone.getContext().rawContext;
-      this.songGainNode.gain.setTargetAtTime(clamped, ctx.currentTime, 0.03);
+    if (this.songPlayerBus && !this.songBusConnectedToMaster) {
+      this.songPlayerBus.setMasterTrim(clamped, 0.03);
+    }
+    if (this.stemMixerBus && !this.songBusConnectedToMaster) {
+      this.stemMixerBus.setMasterTrim(clamped, 0.03);
     }
     this.emit();
   }
@@ -264,20 +295,22 @@ class GlobalAudioEngine {
     this.stopSongSourceOnly();
     this.stopAnimationLoop();
 
-    if (preserveSongTrack && this.songBuffer) {
-      const dur = this.songBuffer.duration;
+    const activeTrack = this.analyzerTracks[this.activeAnalyzerSlot];
+    if (preserveSongTrack && activeTrack) {
+      const dur = activeTrack.buffer.duration;
       this.state = {
         ...this.state,
         isPlaying: false,
         isPaused: true,
         sourceKind: 'analyzer',
-        sourceId: 'uploaded-song',
-        title: this.songTitle,
+        sourceId: `analyzer-${this.activeAnalyzerSlot}`,
+        title: activeTrack.title,
         subtitle: '已暂停 · 按空格键或点击波形继续播放',
-        progress: dur > 0 ? this.songOffsetSec / dur : 0,
-        currentTimeSec: this.songOffsetSec,
+        progress: dur > 0 ? activeTrack.offsetSec / dur : 0,
+        currentTimeSec: activeTrack.offsetSec,
         durationSec: dur,
-        activeInstruments: this.songInstruments,
+        songMiniPeaks: activeTrack.miniPeaks,
+        activeInstruments: activeTrack.instruments,
         canTogglePause: true,
       };
     } else {
@@ -329,61 +362,296 @@ class GlobalAudioEngine {
     this.emit();
   }
 
-  // ---- Local Uploaded Song Buffer Playback (Web Audio API) ----
+  // ---- Local Uploaded Song Buffer Playback (Modular SongEffectBus + Dual A/B Support) ----
 
-  public setAnalyzedSongBuffer(
-    buffer: AudioBuffer | null,
-    title: string,
-    bpm: number | null,
-    instruments?: InstrumentId[]
+  private getSongBusDestination(): { rawCtx: AudioContext; destination: AudioNode } {
+    const rawCtx = Tone.getContext().rawContext as AudioContext;
+    let destination: AudioNode = rawCtx.destination;
+    this.songBusConnectedToMaster = false;
+    try {
+      const toneInput = masterBus.input.input as unknown as AudioNode;
+      if (toneInput && typeof toneInput.connect === 'function') {
+        destination = toneInput;
+        this.songBusConnectedToMaster = true;
+      }
+    } catch {
+      // fallback to rawCtx.destination
+    }
+    return { rawCtx, destination };
+  }
+
+  private ensureSongPlayerBus(): SongEffectBus {
+    if (this.songPlayerBus) return this.songPlayerBus;
+    const { rawCtx, destination } = this.getSongBusDestination();
+    this.songPlayerBus = new SongEffectBus(rawCtx, destination);
+    // Mount kick-protecting Mid-Side vocal reducer inside the modular effect slot
+    this.vocalReducer = new MidSideVocalReducer(rawCtx, this.vocalReducerSettings);
+    this.songPlayerBus.attachEffect(this.vocalReducer);
+    return this.songPlayerBus;
+  }
+
+  private ensureStemMixerBus(): StemMixerBus {
+    if (this.stemMixerBus) return this.stemMixerBus;
+    const { rawCtx, destination } = this.getSongBusDestination();
+    this.stemMixerBus = new StemMixerBus(rawCtx, destination);
+    this.stemMixerBus.applyMixerState(this.stemMixerState, true);
+    return this.stemMixerBus;
+  }
+
+  public getAudioContext(): AudioContext {
+    return Tone.getContext().rawContext as AudioContext;
+  }
+
+  /**
+   * Real-time kick-protecting Mid-Side vocal reduction (mobile single, desktop default, and dual A/B).
+   */
+  public setAnalyzerVocalReduction(settings: VocalReducerSettings) {
+    this.vocalReducerSettings = {
+      enabled: settings.enabled,
+      strength: Math.max(0, Math.min(100, settings.strength)),
+    };
+    if (this.vocalReducer) {
+      this.vocalReducer.update(this.vocalReducerSettings);
+    }
+  }
+
+  /**
+   * Attach or thoroughly release desktop AI 4-stem separated buffers.
+   */
+  public setAnalyzerStems(stems: SeparatedStemBuffers | null) {
+    const wasPlayingA =
+      this.state.sourceKind === 'analyzer' &&
+      this.state.sourceId === 'analyzer-A' &&
+      this.state.isPlaying;
+    const resumeSec = wasPlayingA ? this.state.currentTimeSec : 0;
+
+    if (!stems) {
+      this.clearAnalyzerStems();
+      return;
+    }
+
+    this.analyzerStems = stems;
+    if (this.stemMixerBus) {
+      this.stemMixerBus.applyMixerState(this.stemMixerState, true);
+    }
+
+    // If Track A was actively playing in Single Mode, seamlessly transition into 4-stem sync playback!
+    if (wasPlayingA && !this.analyzerTracks.B) {
+      void this.playAnalyzerTrack('A', resumeSec);
+    }
+  }
+
+  public clearAnalyzerStems() {
+    const wasPlayingStems =
+      this.state.sourceKind === 'analyzer' &&
+      this.state.isPlaying &&
+      Boolean(this.stemMixerBus?.isActive());
+
+    const trackA = this.analyzerTracks.A;
+    if (wasPlayingStems && trackA && this.stemMixerBus) {
+      trackA.offsetSec = this.stemMixerBus.getElapsedSec(trackA.buffer.duration);
+    }
+
+    if (this.stemMixerBus) {
+      this.stemMixerBus.stop();
+    }
+    this.analyzerStems = null;
+    this.stemMixerState = createDefaultStemMixerState();
+
+    // Sync UI play/pause button state cleanly if stems were actively playing
+    if (wasPlayingStems) {
+      this.stopAll(Boolean(trackA));
+    }
+  }
+
+  public setAnalyzerStemMixerState(next: StemMixerState) {
+    this.stemMixerState = {
+      vocals: { ...next.vocals },
+      drums: { ...next.drums },
+      bass: { ...next.bass },
+      other: { ...next.other },
+    };
+    if (this.stemMixerBus) {
+      this.stemMixerBus.applyMixerState(this.stemMixerState, false);
+    }
+  }
+
+  /**
+   * Phase 2 extension point: attach a real-time vocal reducer or 4-stem mixer processor
+   * directly into the Song Analyzer playback chain.
+   */
+  public attachAnalyzerEffectProcessor(processor: SongEffectProcessor | null) {
+    if (!this.songPlayerBus) {
+      if (!processor) return;
+      this.ensureSongPlayerBus();
+    }
+    this.songPlayerBus?.attachEffect(processor);
+  }
+
+  public getActiveAnalyzerSlot(): AnalyzerTrackSlot {
+    return this.activeAnalyzerSlot;
+  }
+
+  public getAnalyzerLoudnessCompensation(): {
+    gainA: number;
+    gainB: number;
+    dbA: number;
+    dbB: number;
+  } {
+    const a = this.analyzerTracks.A;
+    const b = this.analyzerTracks.B;
+    if (!this.analyzerLoudnessMatch || !a || !b) {
+      return { gainA: 1, gainB: 1, dbA: 0, dbB: 0 };
+    }
+    // Geometric mean target so louder track attenuates gently and quieter track lifts safely
+    const rmsA = Math.max(0.008, a.avgRms);
+    const rmsB = Math.max(0.008, b.avgRms);
+    const targetRms = Math.sqrt(rmsA * rmsB);
+    const gainA = Math.max(0.4, Math.min(1.85, targetRms / rmsA));
+    const gainB = Math.max(0.4, Math.min(1.85, targetRms / rmsB));
+    return {
+      gainA,
+      gainB,
+      dbA: Number((20 * Math.log10(gainA)).toFixed(1)),
+      dbB: Number((20 * Math.log10(gainB)).toFixed(1)),
+    };
+  }
+
+  public setAnalyzerLoudnessMatch(enabled: boolean) {
+    this.analyzerLoudnessMatch = enabled;
+    if (this.state.sourceKind === 'analyzer' && this.songPlayerBus) {
+      const comp = this.getAnalyzerLoudnessCompensation();
+      const gain = this.activeAnalyzerSlot === 'A' ? comp.gainA : comp.gainB;
+      this.songPlayerBus.setLoudnessGain(gain, 0.04);
+    }
+  }
+
+  public setAnalyzerTrack(
+    slot: AnalyzerTrackSlot,
+    payload: {
+      buffer: AudioBuffer;
+      title: string;
+      bpm: number | null;
+      avgRms: number;
+      instruments?: InstrumentId[];
+    } | null
   ) {
+    // Always stop analyzer playback when modifying either track slot to prevent stale audio
     if (this.state.sourceKind === 'analyzer') {
       this.stopAll(false);
     }
-    this.songBuffer = buffer;
-    this.songTitle = title;
-    this.songOffsetSec = 0;
-    if (instruments && instruments.length > 0) {
-      this.songInstruments = instruments;
+
+    // Thoroughly release 4-stem AI buffers whenever Track A is replaced or removed
+    if (slot === 'A') {
+      this.clearAnalyzerStems();
     }
+
+    if (!payload) {
+      this.analyzerTracks[slot] = null;
+      // If active slot was cleared, point active slot to whichever track remains
+      if (this.activeAnalyzerSlot === slot) {
+        const other: AnalyzerTrackSlot = slot === 'A' ? 'B' : 'A';
+        this.activeAnalyzerSlot = this.analyzerTracks[other] ? other : 'A';
+      }
+      const remaining = this.analyzerTracks[this.activeAnalyzerSlot];
+      this.state = {
+        ...this.state,
+        songMiniPeaks: remaining ? remaining.miniPeaks : null,
+      };
+      this.emit();
+      return;
+    }
+
+    const entry: AnalyzerTrackBuffer = {
+      buffer: payload.buffer,
+      title: payload.title,
+      bpm: payload.bpm,
+      avgRms: Math.max(0.008, payload.avgRms || 0.1),
+      instruments:
+        payload.instruments && payload.instruments.length > 0
+          ? payload.instruments
+          : ['kick-sub', 'supersaw-synth', 'reverb-piano'],
+      miniPeaks: computeMiniPeaks(payload.buffer, 36),
+      offsetSec: 0,
+    };
+
+    this.analyzerTracks[slot] = entry;
+    if (!this.analyzerTracks[this.activeAnalyzerSlot]) {
+      this.activeAnalyzerSlot = slot;
+    }
+
+    const activeTrack = this.analyzerTracks[this.activeAnalyzerSlot] || entry;
     this.state = {
       ...this.state,
-      songMiniPeaks: buffer ? computeMiniPeaks(buffer, 36) : null,
-      bpm: buffer ? (this.state.isPlaying ? this.state.bpm : bpm) : this.state.bpm,
+      songMiniPeaks: activeTrack.miniPeaks,
+      bpm: this.state.isPlaying ? this.state.bpm : activeTrack.bpm,
     };
     this.emit();
   }
 
-  private stopSongSourceOnly() {
-    if (this.songSource) {
-      try {
-        this.songSource.onended = null;
-        this.songSource.stop();
-        this.songSource.disconnect();
-      } catch {
-        // already stopped
-      }
-      this.songSource = null;
+  /** Backward-compatible single-track setter (maps to Slot A). */
+  public setAnalyzedSongBuffer(
+    buffer: AudioBuffer | null,
+    title: string,
+    bpm: number | null,
+    instruments?: InstrumentId[],
+    avgRms = 0.12
+  ) {
+    if (!buffer) {
+      this.setAnalyzerTrack('A', null);
+      return;
     }
-    if (this.songGainNode) {
-      try {
-        this.songGainNode.disconnect();
-      } catch {
-        // ignore
-      }
-      this.songGainNode = null;
+    this.setAnalyzerTrack('A', { buffer, title, bpm, avgRms, instruments });
+  }
+
+  private stopSongSourceOnly() {
+    if (this.songPlayerBus) {
+      this.songPlayerBus.stop();
+    }
+    if (this.stemMixerBus) {
+      this.stemMixerBus.stop();
     }
   }
 
-  public async playAnalyzedSong(startSec?: number, bpm?: number | null) {
-    if (!this.songBuffer) return;
+  public async playAnalyzerTrack(
+    slot: AnalyzerTrackSlot,
+    startSec?: number,
+    options?: {
+      rangeStartSec?: number;
+      rangeEndSec?: number;
+      loopRange?: boolean;
+    }
+  ) {
+    const track = this.analyzerTracks[slot];
+    if (!track) return;
+
     await this.ensureStarted();
 
-    const targetSec =
-      typeof startSec === 'number'
-        ? Math.max(0, Math.min(this.songBuffer.duration - 0.02, startSec))
-        : this.songOffsetSec;
+    const duration = track.buffer.duration;
+    const rangeStart =
+      typeof options?.rangeStartSec === 'number'
+        ? Math.max(0, Math.min(duration - 0.1, options.rangeStartSec))
+        : null;
+    const rangeEnd =
+      typeof options?.rangeEndSec === 'number'
+        ? Math.max(0.1, Math.min(duration, options.rangeEndSec))
+        : null;
 
+    let targetSec =
+      typeof startSec === 'number'
+        ? Math.max(0, Math.min(duration - 0.02, startSec))
+        : track.offsetSec;
+
+    if (rangeStart !== null && rangeEnd !== null && rangeEnd > rangeStart) {
+      if (targetSec < rangeStart || targetSec >= rangeEnd - 0.05) {
+        targetSec = rangeStart;
+      }
+      this.activeAnalyzerRange = { startSec: rangeStart, endSec: rangeEnd };
+    } else {
+      this.activeAnalyzerRange = null;
+    }
+
+    // Stop any previous playback (Tone or Web Audio) strictly before starting new track
     this.stopAll(false);
 
     const rawCtx = Tone.getContext().rawContext as AudioContext;
@@ -391,55 +659,91 @@ class GlobalAudioEngine {
       await rawCtx.resume();
     }
 
-    const source = rawCtx.createBufferSource();
-    source.buffer = this.songBuffer;
+    this.activeAnalyzerSlot = slot;
+    track.offsetSec = targetSec;
 
-    const gain = rawCtx.createGain();
-    gain.gain.value = this.state.masterVolume;
+    const hasBothTracks = Boolean(this.analyzerTracks.A && this.analyzerTracks.B);
+    const useFourStemMixer = slot === 'A' && Boolean(this.analyzerStems) && !hasBothTracks;
+    const masterTrim = this.songBusConnectedToMaster ? 1 : this.state.masterVolume;
 
-    source.connect(gain);
-    try {
-      const toneInput = masterBus.input.input as unknown as AudioNode;
-      if (toneInput && typeof (toneInput as AudioNode).connect === 'function') {
-        gain.gain.value = 1;
-        gain.connect(toneInput);
-      } else {
-        gain.connect(rawCtx.destination);
-      }
-    } catch {
-      gain.connect(rawCtx.destination);
+    const slotPrefix = hasBothTracks ? `[曲目 ${slot}] ` : '';
+
+    if (useFourStemMixer && this.analyzerStems) {
+      const stemBus = this.ensureStemMixerBus();
+      const stemTrim = this.songBusConnectedToMaster ? 1 : this.state.masterVolume;
+      stemBus.applyMixerState(this.stemMixerState, true);
+      stemBus.playStems(this.analyzerStems, {
+        startSec: targetSec,
+        masterTrim: stemTrim,
+        onEnded: () => {
+          if (
+            this.state.sourceKind === 'analyzer' &&
+            this.state.sourceId === 'analyzer-A' &&
+            this.state.isPlaying
+          ) {
+            track.offsetSec = 0;
+            this.stopAll(true);
+          }
+        },
+      });
+    } else {
+      const bus = this.ensureSongPlayerBus();
+      const comp = this.getAnalyzerLoudnessCompensation();
+      const loudnessGain = slot === 'A' ? comp.gainA : comp.gainB;
+      const playDuration =
+        this.activeAnalyzerRange !== null
+          ? Math.max(0.1, this.activeAnalyzerRange.endSec - targetSec)
+          : undefined;
+
+      bus.playBuffer(track.buffer, {
+        startSec: targetSec,
+        durationSec: playDuration,
+        loudnessGain,
+        masterTrim,
+        onEnded: () => {
+          if (
+            this.state.sourceKind === 'analyzer' &&
+            this.state.sourceId === `analyzer-${slot}` &&
+            this.state.isPlaying
+          ) {
+            if (options?.loopRange && this.activeAnalyzerRange) {
+              void this.playAnalyzerTrack(slot, this.activeAnalyzerRange.startSec, options);
+            } else {
+              track.offsetSec = this.activeAnalyzerRange ? this.activeAnalyzerRange.startSec : 0;
+              this.stopAll(true);
+            }
+          }
+        },
+      });
     }
 
-    this.songSource = source;
-    this.songGainNode = gain;
-    this.songOffsetSec = targetSec;
-    this.songStartContextTime = rawCtx.currentTime;
-
-    const duration = this.songBuffer.duration;
-
-    source.onended = () => {
-      if (this.songSource === source && this.state.sourceKind === 'analyzer' && this.state.isPlaying) {
-        this.songOffsetSec = 0;
-        this.stopAll(true);
-      }
+    this.state = {
+      ...this.state,
+      songMiniPeaks: track.miniPeaks,
     };
-
-    source.start(0, targetSec);
 
     this.registerSession({
       sourceKind: 'analyzer',
-      sourceId: 'uploaded-song',
-      title: this.songTitle || '已上传音频',
-      subtitle: '本地离线波形播放 · 点击波形可任意跳转',
-      bpm: bpm ?? this.state.bpm,
+      sourceId: `analyzer-${slot}`,
+      title: `${slotPrefix}${track.title || '已上传音频'}`,
+      subtitle: useFourStemMixer
+        ? 'AI 四轨同步混音台 · 点击波形或段落可无缝跳转'
+        : hasBothTracks
+          ? detectDeviceCapability().isMobile
+            ? '双曲 A/B 对比播放 · 点击按钮或波形随时切听'
+            : '双曲 A/B 对比播放 · Tab 键秒切 · 空格暂停'
+          : '本地离线波形播放 · 点击波形可任意跳转',
+      bpm: track.bpm,
       durationSec: duration,
       loop: false,
-      instruments: this.songInstruments,
+      instruments: track.instruments,
       canTogglePause: true,
       getTimeSec: () => {
-        if (!this.songSource) return this.songOffsetSec;
-        const elapsed = rawCtx.currentTime - this.songStartContextTime;
-        return Math.min(duration, Math.max(0, this.songOffsetSec + elapsed));
+        if (useFourStemMixer && this.stemMixerBus && this.stemMixerBus.isActive()) {
+          return this.stemMixerBus.getElapsedSec(duration);
+        }
+        if (!this.songPlayerBus || !this.songPlayerBus.isActive()) return track.offsetSec;
+        return this.songPlayerBus.getElapsedSec(duration);
       },
       onPauseToggle: () => {
         this.pauseAnalyzedSong();
@@ -450,24 +754,57 @@ class GlobalAudioEngine {
     });
   }
 
+  /** Backward-compatible play entry point used by StickyAudioBar seek & single-track playback. */
+  public async playAnalyzedSong(startSec?: number, bpm?: number | null) {
+    const slot = this.analyzerTracks[this.activeAnalyzerSlot]
+      ? this.activeAnalyzerSlot
+      : this.analyzerTracks.A
+        ? 'A'
+        : 'B';
+    const track = this.analyzerTracks[slot];
+    if (!track) return;
+    if (typeof bpm === 'number') {
+      track.bpm = bpm;
+    }
+    await this.playAnalyzerTrack(slot, startSec);
+  }
+
   public pauseAnalyzedSong() {
-    if (!this.songBuffer || this.state.sourceKind !== 'analyzer') return;
+    const track = this.analyzerTracks[this.activeAnalyzerSlot];
+    if (!track || this.state.sourceKind !== 'analyzer') return;
     if (this.state.isPlaying) {
-      const rawCtx = Tone.getContext().rawContext as AudioContext;
-      const elapsed = rawCtx.currentTime - this.songStartContextTime;
-      this.songOffsetSec = Math.min(this.songBuffer.duration, Math.max(0, this.songOffsetSec + elapsed));
+      if (this.stemMixerBus && this.stemMixerBus.isActive()) {
+        track.offsetSec = this.stemMixerBus.getElapsedSec(track.buffer.duration);
+      } else if (this.songPlayerBus && this.songPlayerBus.isActive()) {
+        track.offsetSec = this.songPlayerBus.getElapsedSec(track.buffer.duration);
+      }
       this.stopAll(true);
     } else {
-      void this.playAnalyzedSong(this.songOffsetSec, this.state.bpm);
+      const rangeOpts = this.activeAnalyzerRange
+        ? {
+            rangeStartSec: this.activeAnalyzerRange.startSec,
+            rangeEndSec: this.activeAnalyzerRange.endSec,
+            loopRange: true,
+          }
+        : undefined;
+      void this.playAnalyzerTrack(this.activeAnalyzerSlot, track.offsetSec, rangeOpts);
     }
   }
 
   public togglePlayPause() {
-    if (this.state.sourceKind === 'analyzer' && this.songBuffer) {
+    if (this.state.sourceKind === 'analyzer' && this.analyzerTracks[this.activeAnalyzerSlot]) {
       if (this.state.isPlaying) {
         this.pauseAnalyzedSong();
       } else {
-        void this.playAnalyzedSong(this.songOffsetSec, this.state.bpm);
+        const track = this.analyzerTracks[this.activeAnalyzerSlot]!;
+        const rangeOpts = this.activeAnalyzerRange
+          ? {
+              rangeStartSec: this.activeAnalyzerRange.startSec,
+              rangeEndSec: this.activeAnalyzerRange.endSec,
+              loopRange: true,
+            }
+          : undefined;
+        void this.playAnalyzerTrack(this.activeAnalyzerSlot, track.offsetSec, rangeOpts);
       }
       return;
     }
