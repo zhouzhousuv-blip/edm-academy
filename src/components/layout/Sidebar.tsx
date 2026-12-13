@@ -59,13 +59,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
       {/* Desktop Fixed Left Sidebar (220px) */}
       <aside className="hidden lg:flex fixed top-0 left-0 bottom-0 w-[220px] flex-col bg-[#14171E] border-r border-white/[0.06] z-30 pb-24">
         {/* Brand Header */}
-        <div className="px-5 pt-6 pb-5 border-b border-white/[0.06]">
-          <div className="text-[15px] font-semibold tracking-tight text-[#E8ECF2] leading-tight">
-            高燃旋律电音学院
-          </div>
-          <div className="text-[11px] text-[#9AA3B2] mt-1 truncate">
-            Melodic EDM Academy
-          </div>
+        <div className="px-5 py-4 border-b border-white/[0.06] flex items-center">
+          <img
+            src={`${import.meta.env.BASE_URL}logo-horizontal.svg`}
+            alt="熊厅"
+            className="h-12 w-auto select-none"
+            draggable={false}
+          />
         </div>
 
         {/* Navigation Links */}
@@ -119,11 +119,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
 
       {/* Mobile / Compact Top Sticky Behance-Style Underline Navigation */}
       <header className="lg:hidden sticky top-0 z-30 bg-[#14171E]/95 backdrop-blur-md border-b border-white/[0.06]">
-        <div className="px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between">
-          <span className="text-[15px] font-semibold tracking-tight text-[#E8ECF2]">
-            高燃旋律电音学院
-          </span>
-          <span className="text-[11px] text-[#9AA3B2]">Melodic EDM Academy</span>
+        <div className="px-4 sm:px-6 pt-3 pb-1 flex items-center">
+          <img
+            src={`${import.meta.env.BASE_URL}logo-horizontal.svg`}
+            alt="熊厅"
+            className="h-9 w-auto select-none"
+            draggable={false}
+          />
         </div>
 
         <nav className="flex items-center gap-6 px-4 sm:px-6 overflow-x-auto" aria-label="主导航">
