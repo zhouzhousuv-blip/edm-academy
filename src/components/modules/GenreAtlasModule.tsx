@@ -34,7 +34,7 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
 
       {/* 5 Genre Cards Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        {GENRES.map((genre, index) => {
+        {GENRES.map((genre) => {
           const isThisSession =
             playback.sourceKind === 'genre' && playback.sourceId === genre.id;
           const isThisPlaying = playback.isPlaying && isThisSession;
@@ -43,9 +43,7 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
           return (
             <article
               key={genre.id}
-              className={`studio-card p-6 flex flex-col justify-between gap-5 theme-transition ${
-                index === 4 ? 'xl:col-span-2' : ''
-              }`}
+              className="studio-card p-6 flex flex-col justify-between gap-5 theme-transition"
               style={{
                 borderColor: isThisPlaying
                   ? 'rgba(16, 185, 129, 0.55)'

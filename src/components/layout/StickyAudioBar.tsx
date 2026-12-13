@@ -80,7 +80,7 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
         />
       </div>
 
-      <div className="max-w-[1440px] mx-auto px-4 lg:pl-[244px] lg:pr-6 py-3 flex items-center justify-between gap-3">
+      <div className="w-full px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
         {/* Left: Play/Pause + Track Info */}
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <button

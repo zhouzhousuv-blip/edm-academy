@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Pause, Play, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pause, Play, SlidersHorizontal, X } from 'lucide-react';
 import { playInstrumentDemo } from '../../audio/instrumentDemos';
-import { INSTRUMENTS } from '../../data/instruments';
+import { INSTRUMENT_PLUGINS } from '../../audio/instrumentRegistry';
 import { InstrumentCardData, InstrumentId, PlaybackState } from '../../types/edm';
 import { InstrumentIllustration } from '../instruments/InstrumentIllustrations';
+import { SoundTuningDrawer } from '../instruments/SoundTuningDrawer';
 
 interface InstrumentEncyclopediaModuleProps {
   playback: PlaybackState;
@@ -22,6 +23,18 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
   const [expandedId, setExpandedId] = useState<InstrumentId | null>(null);
   const [withDrums, setWithDrums] = useState<boolean>(false);
   const [cols, setCols] = useState<number>(getColumnCount);
+  const [tuningDrawerOpen, setTuningDrawerOpen] = useState<boolean>(false);
+  const [tuningTargetId, setTuningTargetId] = useState<InstrumentId>('reverb-piano');
+
+  const instruments = useMemo(() => INSTRUMENT_PLUGINS.map((p) => p.meta), []);
+
+  // Automatically follow whichever instrument is playing or expanded
+  useEffect(() => {
+    if (playback.sourceKind === 'instrument' && playback.sourceId) {
+      const id = playback.sourceId.split(':')[0] as InstrumentId;
+      if (id) setTuningTargetId(id);
+    }
+  }, [playback.sourceKind, playback.sourceId]);
 
   useEffect(() => {
     const mqXl = window.matchMedia('(min-width: 1280px)');
@@ -36,7 +49,11 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
   }, []);
 
   const toggleExpand = (id: InstrumentId) => {
-    setExpandedId((prev) => (prev === id ? null : id));
+    setExpandedId((prev) => {
+      const next = prev === id ? null : id;
+      if (next) setTuningTargetId(next);
+      return next;
+    });
   };
 
   const isInstrumentPlaying = (id: InstrumentId, drumsMode?: boolean) => {
@@ -50,11 +67,11 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
   // Chunk instruments into visual rows so the full-width detail drawer opens right under the clicked row
   const rows = useMemo(() => {
     const chunked: InstrumentCardData[][] = [];
-    for (let i = 0; i < INSTRUMENTS.length; i += cols) {
-      chunked.push(INSTRUMENTS.slice(i, i + cols));
+    for (let i = 0; i < instruments.length; i += cols) {
+      chunked.push(instruments.slice(i, i + cols));
     }
     return chunked;
-  }, [cols]);
+  }, [cols, instruments]);
 
   return (
     <section className="space-y-8">
@@ -194,6 +211,7 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
+                            setTuningTargetId(inst.id);
                             void playInstrumentDemo(inst.id, withDrums);
                           }}
                           className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-[12px] font-medium cursor-pointer ${
@@ -369,6 +387,32 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
           );
         })}
       </div>
+      {/* Low-Key Corner Toggle for Collapsible Ear-Tuning Lab Drawer */}
+      <div className="pt-2 flex justify-end">
+        <button
+          type="button"
+          aria-expanded={tuningDrawerOpen}
+          onClick={() => setTuningDrawerOpen((prev) => !prev)}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12px] font-medium cursor-pointer ${
+            tuningDrawerOpen
+              ? 'btn-studio-active'
+              : 'btn-studio opacity-80 hover:opacity-100'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span>调音实验室（微调当前音色）</span>
+        </button>
+      </div>
+
+      {/* Collapsible Floating Ear-Tuning Drawer (Hidden by Default) */}
+      <SoundTuningDrawer
+        isOpen={tuningDrawerOpen}
+        onClose={() => setTuningDrawerOpen(false)}
+        targetInstrumentId={tuningTargetId}
+        onSelectInstrument={setTuningTargetId}
+        withDrums={withDrums}
+        playback={playback}
+      />
     </section>
   );
 };

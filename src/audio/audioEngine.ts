@@ -1,5 +1,6 @@
 import * as Tone from 'tone';
 import { AudioSourceKind, InstrumentId, PlaybackState } from '../types/edm';
+import { masterBus } from './masterBus';
 
 type Listener = (state: PlaybackState) => void;
 
@@ -53,16 +54,13 @@ function sameInstruments(a: InstrumentId[], b: InstrumentId[]): boolean {
 }
 
 class GlobalAudioEngine {
-  private masterGain: Tone.Gain | null = null;
-  private limiter: Tone.Limiter | null = null;
-  private meter: Tone.Meter | null = null;
-  private fft: Tone.FFT | null = null;
   private initialized = false;
 
   private listeners = new Set<Listener>();
   private rafId: number | null = null;
   private session: ActiveSession | null = null;
   private oneShotFinished = false;
+  private stopGeneration = 0;
 
   // Uploaded song Web Audio playback state
   private songBuffer: AudioBuffer | null = null;
@@ -93,34 +91,24 @@ class GlobalAudioEngine {
   };
 
   public async ensureStarted(): Promise<Tone.Gain> {
-    await Tone.start();
-    if (!this.initialized) {
-      this.masterGain = new Tone.Gain(this.state.masterVolume);
-      this.limiter = new Tone.Limiter(-1.5);
-      this.meter = new Tone.Meter({ normalRange: true, smoothing: 0.72 });
-      this.fft = new Tone.FFT(64);
-
-      this.masterGain.connect(this.limiter);
-      this.limiter.connect(this.meter);
-      this.limiter.connect(this.fft);
-      this.limiter.toDestination();
-      this.initialized = true;
-    } else if (this.masterGain) {
-      this.masterGain.gain.cancelScheduledValues(Tone.now());
-      this.masterGain.gain.setValueAtTime(this.state.masterVolume, Tone.now());
-    }
-    return this.masterGain!;
+    const input = await masterBus.ensureInitialized(this.state.masterVolume);
+    this.initialized = true;
+    return input;
   }
 
   public getMasterInput(): Tone.Gain {
-    if (!this.masterGain) {
+    if (!this.initialized) {
       throw new Error('AudioEngine not started yet');
     }
-    return this.masterGain;
+    return masterBus.input;
   }
 
   public getState(): PlaybackState {
     return this.state;
+  }
+
+  public getStopGeneration(): number {
+    return this.stopGeneration;
   }
 
   public subscribe(listener: Listener): () => void {
@@ -143,8 +131,8 @@ class GlobalAudioEngine {
   public setMasterVolume(vol: number) {
     const clamped = Math.max(0, Math.min(1, vol));
     this.state.masterVolume = clamped;
-    if (this.masterGain && this.state.isPlaying) {
-      this.masterGain.gain.rampTo(clamped, 0.04);
+    if (this.initialized && this.state.isPlaying) {
+      masterBus.setVolume(clamped, 0.04);
     }
     if (this.songGainNode && this.initialized) {
       const ctx = Tone.getContext().rawContext;
@@ -176,9 +164,7 @@ class GlobalAudioEngine {
     } catch {
       // ignore
     }
-    if (this.masterGain) {
-      this.masterGain.gain.rampTo(0, 0.03);
-    }
+    masterBus.fadeOut(0.05);
     this.stopAnimationLoop();
 
     // Ensure frozen waveform bars look visibly alive at pause moment even if paused on a quiet beat
@@ -206,9 +192,7 @@ class GlobalAudioEngine {
       return true;
     }
     await Tone.start();
-    if (this.masterGain) {
-      this.masterGain.gain.rampTo(this.state.masterVolume, 0.03);
-    }
+    masterBus.fadeIn(this.state.masterVolume, 0.04);
     try {
       Tone.getTransport().start();
     } catch {
@@ -236,9 +220,7 @@ class GlobalAudioEngine {
     } catch {
       // ignore
     }
-    if (this.masterGain) {
-      this.masterGain.gain.rampTo(0, 0.04);
-    }
+    masterBus.fadeOut(0.05);
     this.stopAnimationLoop();
     this.oneShotFinished = true;
 
@@ -259,6 +241,7 @@ class GlobalAudioEngine {
   }
 
   public stopAll(preserveSongTrack = false) {
+    this.stopGeneration++;
     try {
       const transport = Tone.getTransport();
       transport.stop();
@@ -322,6 +305,7 @@ class GlobalAudioEngine {
   public registerSession(session: ActiveSession) {
     this.session = session;
     this.oneShotFinished = false;
+    masterBus.fadeIn(this.state.masterVolume, 0.02);
     const initialInstruments = session.getDynamicInstruments
       ? session.getDynamicInstruments(0)
       : session.instruments || [];
@@ -415,7 +399,7 @@ class GlobalAudioEngine {
 
     source.connect(gain);
     try {
-      const toneInput = this.masterGain?.input as unknown as AudioNode;
+      const toneInput = masterBus.input.input as unknown as AudioNode;
       if (toneInput && typeof (toneInput as AudioNode).connect === 'function') {
         gain.gain.value = 1;
         gain.connect(toneInput);
@@ -527,13 +511,15 @@ class GlobalAudioEngine {
 
       let level = 0;
       const bands = new Array<number>(FFT_BAR_COUNT).fill(0);
-      if (this.meter) {
-        const val = this.meter.getValue();
+      const meter = masterBus.getMeter();
+      const fft = masterBus.getFft();
+      if (meter) {
+        const val = meter.getValue();
         const num = Array.isArray(val) ? Math.max(...val) : val;
         level = Math.max(0, Math.min(1, Number.isFinite(num) ? num * 1.4 : 0));
       }
-      if (this.fft) {
-        const vals = this.fft.getValue();
+      if (fft) {
+        const vals = fft.getValue();
         if (vals && vals.length >= FFT_BAR_COUNT) {
           for (let i = 0; i < FFT_BAR_COUNT; i++) {
             const binIdx = Math.min(vals.length - 1, i + 1);
