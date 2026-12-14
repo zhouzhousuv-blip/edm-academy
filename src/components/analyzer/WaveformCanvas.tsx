@@ -42,6 +42,8 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     const render = () => {
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
+      // Skip drawing while hidden (display: none) so ResizeObserver cleanly redraws when visible again
+      if (rect.width < 1 || rect.height < 1) return;
       const width = Math.max(260, Math.floor(rect.width));
       const height = Math.max(88, Math.floor(rect.height));
 

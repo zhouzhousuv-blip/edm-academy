@@ -71,6 +71,7 @@ type InputMode = 'file' | 'url' | 'record';
 interface SongAnalyzerModuleProps {
   playback: PlaybackState;
   onSelectGenre: (id: GenreId) => void;
+  isActive?: boolean;
 }
 
 function inferInstrumentsFromReport(result: SongAnalysisReport): InstrumentId[] {
@@ -102,6 +103,7 @@ function isSupportedAudioFile(file: File): boolean {
 export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
   playback,
   onSelectGenre,
+  isActive = true,
 }) => {
   const fileInputARef = useRef<HTMLInputElement | null>(null);
   const fileInputBRef = useRef<HTMLInputElement | null>(null);
@@ -654,6 +656,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
 
   // Keyboard shortcuts: Space = Play/Pause; Tab = A/B instant switch in dual mode
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inEditable =
@@ -674,7 +677,7 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [singleReport, isDualMode, handleTogglePlayPause, handleSwitchAB]);
+  }, [isActive, singleReport, isDualMode, handleTogglePlayPause, handleSwitchAB]);
 
   // Handle Media URL Submission (YouTube via Gemini or Direct Audio URL via fetch)
   const handleAnalyzeMediaUrl = async () => {
@@ -921,13 +924,15 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                     </div>
                     <div className="text-[13px] text-[#9AA3B2]">
                       支持 MP3 / WAV / M4A / FLAC 本地离线解析 · 选完即刻拆解
-                      <span className="hidden sm:inline">
-                        ，按{' '}
-                        <kbd className="px-1.5 py-0.5 rounded bg-[#20242E] text-[#E8ECF2] text-[11px] border border-white/10">
-                          Space 空格键
-                        </kbd>{' '}
-                        播放/暂停
-                      </span>
+                      {!isMobile && (
+                        <span className="hidden sm:inline">
+                          ，按{' '}
+                          <kbd className="px-1.5 py-0.5 rounded bg-[#20242E] text-[#E8ECF2] text-[11px] border border-white/10">
+                            Space 空格键
+                          </kbd>{' '}
+                          播放/暂停
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1456,7 +1461,11 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                   </span>
                 </h2>
                 <p className="text-[12px] text-[#9AA3B2] mt-0.5">
-                  点击上方段落色条或波形任意位置直接跳播；鼠标悬停色条可查看精确时间戳。
+                  点击上方段落色条或波形任意位置直接跳播
+                  {!isMobile && (
+                    <span className="hidden sm:inline">；鼠标悬停色条可查看精确时间戳</span>
+                  )}
+                  。
                 </p>
               </div>
 
@@ -1470,12 +1479,18 @@ export const SongAnalyzerModule: React.FC<SongAnalyzerModuleProps> = ({
                 {isSingleSongPlaying ? (
                   <>
                     <Pause className="w-3.5 h-3.5 fill-current" />
-                    <span>暂停（空格）</span>
+                    <span>
+                      暂停
+                      {!isMobile && <span className="hidden sm:inline">（空格）</span>}
+                    </span>
                   </>
                 ) : (
                   <>
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>播放全曲（空格）</span>
+                    <span>
+                      播放全曲
+                      {!isMobile && <span className="hidden sm:inline">（空格）</span>}
+                    </span>
                   </>
                 )}
               </button>

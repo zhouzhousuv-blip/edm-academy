@@ -25,6 +25,7 @@ description: 高燃旋律电音学院（Melodic EDM Academy）专属设计规范
 - **模式切换统一 Segmented Control**：凹槽外框（`rounded-xl bg-[#13161D]`）+ 平滑滑动绿色指示块（`rounded-lg bg-[#10B981]`），未选中项无边框透明、Hover 绿字。
 - **5 大导航 Tab 与全站主标题统一命名**：全站统一使用 `流派图谱`、`乐器百科`、`互动实验室`、`歌曲分析`、`AI提示词`，调整命名时必须同步检索全站组件、底栏标题与文档，严禁混用旧名。
 - **导航栏极简风**：顶部横向导航（中/小屏）保持 Behance 下划线风（选中绿字 + 底部 `2px` 绿下划线，Hover 显示 `2px` 绿下划线）；桌面左侧导航彻底去掉竖线指示条与菜单副标题小字，选中态文字与图标同为绿色 `#10B981`，未选中态 Hover 时文字与图标同步变白 `#FFFFFF`。
+- **「熊厅」品牌标识与侧边栏规范**：全站品牌统一为 `熊厅`、Slogan 固定为 `拆解好听的秘密，gó gó gò！`；桌面侧边栏隐藏顶/底部分割线，底部保留开源版权注脚（`© 2026 熊厅 · 音频引擎由 Tone.js (MIT) 驱动 · 乐器采样基于 tonejs-instruments (CC BY 3.0) · 开源致谢`），移动端主区底部同步展示并可点击打开开源致谢弹窗；外层 `pb-[68px]` 精准贴合 `67px` 高的 `StickyAudioBar`。
 - **分析按钮「原地变态清除」**：歌曲分析页完成分析后，原绿色操作按钮就地切换为红色白字 `.btn-studio-danger`（`× 清除链接分析` / `× 清除分析结果`），点击一键清空输入与报告恢复初始态；用户输入新内容时自动切回绿色可分析态。
 - **开关就近放置**：AI提示词「Drop 前半拍留白」开关放在「实时生成结果」右上角，不配文字标签，仅右侧放一个灰色 `Info` 图标悬停弹出说明气泡。
 - **乐器百科展开交互**：无顶部常驻大面板；采用按列数动态分行的**通栏行内抽屉**，顶部 `1px` 边框附精准对准选中卡片正中央的向上三角箭头。
@@ -33,6 +34,7 @@ description: 高燃旋律电音学院（Melodic EDM Academy）专属设计规范
   - **双曲色彩与极简控件**：曲目 A = 薄荷绿 `#10B981`/`#34D399`、曲目 B = 琥珀黄 `#F59E0B`；A/B 身份徽标未选中默认中性浅灰，选中才亮绿/黄；切歌按钮文案固定为「切换曲目」（不放 `Tab` 键帽），移动端隐藏所有 `Tab` / `Space` 键盘快捷键提示；双曲标题行保持干净，不堆叠多余「当前曲目 / 实时段落」标签。
   - **指标卡与三频对比**：4 张双曲核心指标卡去掉内层黑盒与右上角胶囊，绿/黄双色大字并排 + 差值贴在数值旁底部对齐 + 下方一行简短白话分析；双曲三频对比采用**单轨纯实色圆角重叠叠加**（不混色、不加中间竖线）；单曲 4 张指标卡说明文案颜色与字重统一为柔和白 `text-[#E8ECF2]/85`，单曲诊断报告不再重复罗列与上方 4 卡重复的明细列表。
   - **AI 四轨分离 vs 实时弱化人声（A+2 策略）**：严禁首屏预加载任何 AI 模型或 WASM；桌面端先做零体积预探测（`navigator.gpu.requestAdapter()` + 本地 Cache API + 3 秒超时 `HEAD` 探活）；**单曲模式采用单入口**——仅探测通过的电脑端显示「启动 AI 完全四轨分离」单一入口，移动端、无 WebGPU 或网络不可达电脑彻底隐藏四轨按钮，只干净显示护底鼓 Mid-Side 实时「弱化人声 + 强度滑块」；双曲 A/B 模式全端统一使用护底鼓实时「弱化人声」（防止双模型 OOM），切回单曲再解锁 AI 四轨。
+  - **三输入模式严格数据隔离**：`上传文件`（`trackA / trackB`）、`媒体链接`（`youtubeReport / urlTrack`）与 `边放边录`（`recordTrack`）的状态、清除按钮与结果渲染区必须严格按 `inputMode` 隔离；切换模式时仅停止播放并将当前模式的曲目同步至 `audioEngine`，保留其他模式已解析结果不丢失。
 
 ## 3. 移动端（手机竖屏 `< 640px`）排版规范
 - 优先使用 **2 列左右并排 / 2×2 宫格**，避免单列拉太长或窄列截断：
@@ -41,6 +43,10 @@ description: 高燃旋律电音学院（Melodic EDM Academy）专属设计规范
   - 栏目五：流派模板多选手机端采用 2 列并排，右上角计数带 `shrink-0 whitespace-nowrap` 防折行。
   - **奇数末尾卡片（桌面端与移动端通用）一律保持标准单格尺寸**（严禁添加 `col-span-2` / `xl:col-span-2` 跨列铺满），保持与前面卡片尺寸视觉完全统一。
   - 歌曲分析：彻底移除波形下方 `#1–#N` 冗余跳转胶囊；顶部段落色条采用像素宽自适应（`< 60px` 隐藏块内文字防止 `B...` 截断 + 桌面端悬停 Tooltip），并在单曲波形标题旁实时联动当前段落。
+- **iOS Safari 顶栏与触屏交互铁律**：
+  - Flex 容器内的 SVG `<img>`（如顶栏 Logo）必须显式标注等比 `width` / `height` 属性与固定宽高类（如 `w-[78px] h-9 shrink-0`），严禁使用 `w-auto` 防止 WebKit 按原始 `viewBox` 宽度挤掉同排文字。
+  - 移动端 `sticky top-0` 顶栏使用纯色背景（`bg-[#14171E]`）+ `overflow-x-clip`，严禁叠加 `backdrop-blur-*` 避免 iOS Safari 首屏合成层失绘。
+  - 所有自定义 `:hover` 样式必须包裹在 `@media (hover: hover) and (pointer: fine)` 中，配合 `-webkit-tap-highlight-color: transparent` 与 `touch-action: manipulation` 杜绝触屏假悬停；整卡点击需拦截 `> 8px` 触摸滑动位移防误触。
 
 ## 4. 音频引擎与底部控制条规范
 - **全站共享专业音色底盘**：流派图谱、乐器百科与互动实验室统一复用 `MasterBus` + `SidechainBus` + `soundFactories.ts`（含本地化无 `#` 采样与合成兜底）+ 独立 `sessionBus` `0.05s` 平滑淡出，严禁不同栏目音质割裂。
@@ -49,6 +55,8 @@ description: 高燃旋律电音学院（Melodic EDM Academy）专属设计规范
   - `MasterBus` 音量淡入/淡出必须锚定真实时钟 `Tone.immediate()` 并用 `cancelScheduledValues(0)` 清空全量队列，严禁混用 `Param.rampTo`（内部 `cancelAndHoldAtTime`）与 `cancelScheduledValues(Tone.now())`，防止暂停后切歌触发原生 `AudioParam` 锁死在 `0`。
   - 异步采样加载的请求取消令牌（`requestToken` / `stopGeneration`）必须在 `audioEngine.stopAll()` **之后**捕获，防止旧会话 `onStop` 误取消新请求导致“需点两次才切歌”。
   - 停止或释放 AI 四轨混音台时若正在播放，必须先保存当前进度再调用 `audioEngine.stopAll(true)`，确保播放/暂停按钮状态同步归位。
+- **采样两级缓存与防破音余量**：通过 `sampleCache.ts` 在首屏渲染后静默预拉 MP3 `ArrayBuffer`（纯 `fetch` 不触碰 `AudioContext`），首次点击解码 `AudioBuffer` 并常驻内存、同步传入 `Tone.Sampler`；**严禁调用阻塞的全局 `Tone.loaded()`**，冷启动解码期间立即输出 `loadingSourceId` 视觉反馈；高电平采样（如木吉他/弦乐）多声部演奏必须加低切（`95Hz/65Hz` 高通）、留足 `-12 ~ -13 dB` 余量与紧凑 `release`，主限幅器设 `-1.5 dB`。
+- **上传歌曲离线解码、移动端解锁与高保真直通**：本地歌曲解码优先使用 `OfflineAudioContext`（避免占用系统音频焦点导致手机 Chrome 选完文件后进入 `'interrupted'` 死锁）；播放点击须在任何 `await` 前同步调用 `rawCtx.resume()` 并同时兼容 `'suspended'` 与 `'interrupted'` 状态（加超时保护）；**用户上传的商业歌曲与四轨混音台绕过合成器 `MasterBus`（EQ3/压缩器）直通原生输出**，且「弱化人声」关闭时彻底摘除 `MidSideVocalReducer`（True Bypass），确保 Safari 与 Chrome 同等高保真音质。
 - **底栏精简智能联动与全宽两端对齐**：`StickyAudioBar` 内部禁止再套 `max-w-* mx-auto` 或桌面端多余左偏移，保持左侧播放按钮+文字贴左对齐、右侧「实时乐器精简矢量小图标（随当前发声动态联动）+ 智能迷你波形」贴右对齐；不放音量滑块与「一键停止全部声音」；灰色静止波形仅在首次未播放前出现一次，暂停后声波保持绿色定格在暂停节拍；上传歌曲时底栏迷你波形支持点击直接跳转进度。
 
 ## 5. Gemini API 与 Git 推送协作规范

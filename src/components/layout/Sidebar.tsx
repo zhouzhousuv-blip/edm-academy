@@ -45,9 +45,14 @@ const NAV_ITEMS: NavItem[] = [
 interface SidebarProps {
   activeTab: NavTabId;
   onSelectTab: (tab: NavTabId) => void;
+  onOpenCredits: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  onSelectTab,
+  onOpenCredits,
+}) => {
   return (
     <>
       {/* Desktop Fixed Left Sidebar (220px) */}
@@ -96,12 +101,46 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
           })}
         </nav>
 
-        {/* Minimal Studio Footer Note */}
-        <div className="px-5 pt-2 pb-4">
+        {/* Minimal Studio Footer Note & Open-Source Attribution */}
+        <footer className="px-5 pt-2 pb-4" aria-label="版权与开源致谢">
           <p className="text-[11px] text-[#9AA3B2]/80 leading-relaxed">
-            零乐理互动学习 · 全站音频由 Tone.js 本地实时合成
+            © 2026 熊厅 · 音频引擎由{' '}
+            <a
+              href="https://tonejs.github.io/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#E8ECF2] transition-colors"
+            >
+              Tone.js (MIT)
+            </a>{' '}
+            驱动 · 乐器采样基于{' '}
+            <a
+              href="https://github.com/nbrosowsky/tonejs-instruments"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#E8ECF2] transition-colors"
+            >
+              tonejs-instruments
+            </a>{' '}
+            (
+            <a
+              href="https://creativecommons.org/licenses/by/3.0/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#E8ECF2] transition-colors"
+            >
+              CC BY 3.0
+            </a>
+            ) ·{' '}
+            <button
+              type="button"
+              onClick={onOpenCredits}
+              className="text-[#E8ECF2] hover:text-white underline underline-offset-2 cursor-pointer transition-colors"
+            >
+              开源致谢
+            </button>
           </p>
-        </div>
+        </footer>
       </aside>
 
       {/* Mobile / Compact Top Sticky Behance-Style Underline Navigation */}

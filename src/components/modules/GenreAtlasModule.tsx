@@ -57,9 +57,9 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
               }}
             >
               <div className="space-y-4">
-                {/* Card Top Row */}
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
+                {/* Card Top Row: deterministic @container layout so toggling play/pause never jumps rows */}
+                <div className="flex flex-col @[460px]:flex-row @[460px]:items-start @[460px]:justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <div
                       className={`text-[11px] font-medium mb-1.5 theme-transition ${
                         isThisPlaying ? 'text-[#34D399]' : 'text-[#9AA3B2]'
@@ -71,11 +71,11 @@ export const GenreAtlasModule: React.FC<GenreAtlasModuleProps> = ({
                     <p className="text-[13px] text-[#9AA3B2] mt-1">{genre.tagline}</p>
                   </div>
 
-                  {/* Unified Demo Play Button */}
+                  {/* Unified Demo Play Button (fixed min-width prevents width jitter across states) */}
                   <button
                     type="button"
                     onClick={() => void handlePlay(genre.id)}
-                    className={`shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer ${
+                    className={`shrink-0 self-start min-w-[152px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer ${
                       isThisPlaying
                         ? 'btn-studio-active playing-pulse'
                         : isThisLoading

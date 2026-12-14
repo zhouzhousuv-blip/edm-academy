@@ -1,10 +1,28 @@
 <!doctype html>
+<!--
+  熊厅（Melodic EDM Academy）· 开源组件与音频素材版权致谢
+  ====================================================================
+  1. 实时音频合成引擎：Tone.js（搭配浏览器原生 Web Audio API）
+     - Author: Yotam Mann (https://github.com/Tonejs/Tone.js)
+     - License: MIT License
+  2. 真实乐器采样库：nbrosowsky/tonejs-instruments（供 Tone.Sampler 本地加载）
+     - Author: Nicholaus P. Brosowsky (https://github.com/nbrosowsky/tonejs-instruments)
+     - License: Code (MIT) / Samples (CC BY 3.0 - https://creativecommons.org/licenses/by/3.0/)
+     - 原始采样来源：
+       * Piano & Violin: Versilian Studios Chamber Orchestra 2 Community Edition (VSO2)
+         http://vis.versilstudios.net/vsco-community.html
+       * Acoustic Guitar: University of Iowa Electronic Music Studios
+         http://theremin.music.uiowa.edu/
+     - 变更说明：精选跨八度单音 MP3 本地托管，仅将文件名升号 "#" 重命名为 "s" 以适配静态托管路径。
+  完整原始协议文本详见仓库根目录 THIRD_PARTY_LICENSES.md。
+-->
 <html lang="zh-CN" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=2" />
     <link rel="preload" as="image" href="./logo-horizontal.svg" />
+    <link rel="license" href="https://creativecommons.org/licenses/by/3.0/" />
     <title>熊厅 · 拆解好听的秘密，gó gó gò！</title>
     <meta
       name="description"
@@ -20,6 +38,12 @@
   </head>
   <body class="bg-[#0F1115] text-[#E8ECF2] antialiased selection:bg-[var(--accent-soft)] selection:text-[#E8ECF2]">
     <div id="root"></div>
+    <noscript>
+      <footer style="padding: 24px; color: #9aa3b2; font-size: 12px; line-height: 1.8;">
+        <p>© 2026 熊厅 · 音频引擎由 <a href="https://tonejs.github.io/" style="color: #10b981;">Tone.js (MIT)</a> 搭配浏览器原生 Web Audio API 驱动。</p>
+        <p>真实乐器采样（钢琴、木吉他、弦乐）基于 <a href="https://github.com/nbrosowsky/tonejs-instruments" style="color: #10b981;">nbrosowsky/tonejs-instruments</a>（<a href="https://creativecommons.org/licenses/by/3.0/" style="color: #10b981;">CC BY 3.0</a>），原始素材源自 Versilian Studios Chamber Orchestra 2 (VSO2) 与 University of Iowa Electronic Music Studios。</p>
+      </footer>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
