@@ -138,7 +138,7 @@ export default function App() {
               >
                 CC BY 3.0
               </a>
-              ) ·{' '}
+              ) 等开源采样 ·{' '}
               <button
                 type="button"
                 onClick={() => setIsCreditsOpen(true)}

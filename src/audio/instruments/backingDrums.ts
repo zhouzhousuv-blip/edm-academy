@@ -9,7 +9,8 @@ export function attachBackingDrums(
   sessionBus: Tone.Gain,
   sidechainBus: SidechainBus,
   options?: {
-    stopAtTime?: string | number;
+    /** If set, drums play for the first N quarter-note beats of each loop (e.g. 15 beats for riser-snare) */
+    activeBeats?: number;
     kickVolume?: number;
   }
 ): Array<{ dispose?: () => void; stop?: () => void }> {
@@ -47,6 +48,38 @@ export function attachBackingDrums(
     volume: -19,
   }).connect(hatHp);
 
+  if (typeof options?.activeBeats === 'number' && options.activeBeats > 0) {
+    // Sample-accurate Tone.Part for windowed loops (e.g. riser-snare silent before drop)
+    const kickTimes: string[] = [];
+    const clapTimes: string[] = [];
+    const hatTimes: string[] = [];
+    for (let beatIdx = 0; beatIdx < options.activeBeats; beatIdx++) {
+      const bar = Math.floor(beatIdx / 4);
+      const beat = beatIdx % 4;
+      kickTimes.push(`${bar}:${beat}:0`);
+      if (beat === 1 || beat === 3) {
+        clapTimes.push(`${bar}:${beat}:0`);
+      }
+      hatTimes.push(`${bar}:${beat}:2`);
+    }
+
+    const kickPart = new Tone.Part((time) => {
+      kick.triggerAttackRelease('C1', '8n', time);
+      kickClick.triggerAttackRelease('64n', time);
+      sidechainBus.trigger(time);
+    }, kickTimes).start(0);
+
+    const clapPart = new Tone.Part((time) => {
+      clap.triggerAttackRelease('16n', time);
+    }, clapTimes).start(0);
+
+    const hatPart = new Tone.Part((time) => {
+      hat.triggerAttackRelease('32n', time);
+    }, hatTimes).start(0);
+
+    return [kickDist, kick, clickHp, kickClick, clapFilter, clap, hatHp, hat, kickPart, clapPart, hatPart];
+  }
+
   const kickLoop = new Tone.Loop((time) => {
     kick.triggerAttackRelease('C1', '8n', time);
     kickClick.triggerAttackRelease('64n', time);
@@ -61,12 +94,6 @@ export function attachBackingDrums(
     hat.triggerAttackRelease('32n', time);
   }, '4n').start('8n');
 
-  if (options?.stopAtTime !== undefined) {
-    kickLoop.stop(options.stopAtTime);
-    clapLoop.stop(options.stopAtTime);
-    hatLoop.stop(options.stopAtTime);
-  }
-
   return [kickDist, kick, clickHp, kickClick, clapFilter, clap, hatHp, hat, kickLoop, clapLoop, hatLoop];
 }
 
@@ -76,16 +103,25 @@ export function attachBackingDrums(
  */
 export function attachSidechainClock(
   sidechainBus: SidechainBus,
-  stopAtTime?: string | number
-): Tone.Loop {
-  const loop = new Tone.Loop((time) => {
+  activeBeats?: number
+): Tone.Loop | Tone.Part {
+  if (typeof activeBeats === 'number' && activeBeats > 0) {
+    const times: string[] = [];
+    for (let beatIdx = 0; beatIdx < activeBeats; beatIdx++) {
+      const bar = Math.floor(beatIdx / 4);
+      const beat = beatIdx % 4;
+      times.push(`${bar}:${beat}:0`);
+    }
+    return new Tone.Part((time) => {
+      if (sidechainBus.getDepth() > 0.01) {
+        sidechainBus.trigger(time);
+      }
+    }, times).start(0);
+  }
+
+  return new Tone.Loop((time) => {
     if (sidechainBus.getDepth() > 0.01) {
       sidechainBus.trigger(time);
     }
   }, '4n').start(0);
-
-  if (stopAtTime !== undefined) {
-    loop.stop(stopAtTime);
-  }
-  return loop;
 }

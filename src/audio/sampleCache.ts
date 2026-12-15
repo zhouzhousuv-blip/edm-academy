@@ -1,10 +1,7 @@
 import * as Tone from 'tone';
-import { getSampleBaseUrl, SamplePackConfig } from './instruments/types';
+import { getSampleBaseUrl, SampleFolder } from './instruments/types';
 
-export const SAMPLE_PACK_MANIFEST: Record<
-  SamplePackConfig['folder'],
-  Record<string, string>
-> = {
+export const SAMPLE_PACK_MANIFEST: Record<SampleFolder, Record<string, string>> = {
   piano: {
     C3: 'C3.mp3',
     'F#3': 'Fs3.mp3',
@@ -23,6 +20,29 @@ export const SAMPLE_PACK_MANIFEST: Record<
     G4: 'G4.mp3',
     C5: 'C5.mp3',
   },
+  drums: {
+    kick: 'kick.mp3',
+    snare: 'snare.mp3',
+    clap: 'clap.mp3',
+    chat: 'chat.mp3',
+    ohat: 'ohat.mp3',
+    crash: 'crash.mp3',
+  },
+  supersaw: {
+    C4: 'C4.mp3',
+    G4: 'G4.mp3',
+    C5: 'C5.mp3',
+    G5: 'G5.mp3',
+  },
+  pad: {
+    C3: 'C3.mp3',
+    G3: 'G3.mp3',
+    C4: 'C4.mp3',
+    G4: 'G4.mp3',
+  },
+  fx: {
+    riser: 'riser.mp3',
+  },
 };
 
 // Stage 1 cache: raw MP3 ArrayBuffers fetched over HTTP without touching AudioContext (iOS-safe)
@@ -35,19 +55,22 @@ const decodingPromises = new Map<string, Promise<AudioBuffer | null>>();
 let prefetchStarted = false;
 let bgDecodeStarted = false;
 
-function cacheKey(folder: SamplePackConfig['folder'], filename: string): string {
+function cacheKey(folder: SampleFolder, filename: string): string {
   return `${folder}/${filename}`;
 }
 
+// Bump when replacing localized sample files to immediately bypass browser force-cache
+const SAMPLE_ASSET_VERSION = '3';
+
 function fetchSampleBytes(
-  folder: SamplePackConfig['folder'],
+  folder: SampleFolder,
   filename: string
 ): Promise<ArrayBuffer | null> {
   const key = cacheKey(folder, filename);
   const existing = rawBytesPromises.get(key);
   if (existing) return existing;
 
-  const url = `${getSampleBaseUrl(folder)}${filename}`;
+  const url = `${getSampleBaseUrl(folder)}${filename}?v=${SAMPLE_ASSET_VERSION}`;
   const promise = fetch(url, { cache: 'force-cache' })
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
@@ -65,8 +88,8 @@ function fetchSampleBytes(
 }
 
 /**
- * Silently pre-fetches all 12 localized MP3 sample files (~720KB total) in the background
- * after initial paint. Pure HTTP fetch — never touches AudioContext, fully iOS Safari compliant.
+ * Silently pre-fetches all localized MP3 sample files (~1.17MB total across acoustic + EDM kits)
+ * in the background after initial paint. Pure HTTP fetch — never touches AudioContext, fully iOS Safari compliant.
  */
 export function prefetchAllSampleBytes(): void {
   if (prefetchStarted || typeof window === 'undefined' || typeof fetch !== 'function') {
@@ -74,7 +97,7 @@ export function prefetchAllSampleBytes(): void {
   }
   prefetchStarted = true;
 
-  const folders = Object.keys(SAMPLE_PACK_MANIFEST) as Array<SamplePackConfig['folder']>;
+  const folders = Object.keys(SAMPLE_PACK_MANIFEST) as Array<SampleFolder>;
   for (const folder of folders) {
     const urls = SAMPLE_PACK_MANIFEST[folder];
     for (const filename of Object.values(urls)) {
@@ -84,7 +107,7 @@ export function prefetchAllSampleBytes(): void {
 }
 
 async function decodeSampleBuffer(
-  folder: SamplePackConfig['folder'],
+  folder: SampleFolder,
   filename: string
 ): Promise<AudioBuffer | null> {
   const key = cacheKey(folder, filename);
@@ -120,7 +143,7 @@ async function decodeSampleBuffer(
  * Checks whether all requested samples for a folder are already decoded in memory.
  */
 export function isFolderDecoded(
-  folder: SamplePackConfig['folder'],
+  folder: SampleFolder,
   urls: Record<string, string>
 ): boolean {
   return Object.values(urls).every((filename) => decodedBuffers.has(cacheKey(folder, filename)));
@@ -130,12 +153,12 @@ export function isFolderDecoded(
  * Once AudioContext is unlocked on the first user gesture, quietly decode any remaining
  * sample packs in the background so subsequent clicks on Piano/Guitar/Strings are 0ms instant.
  */
-function warmRemainingFoldersInBackground(skipFolder: SamplePackConfig['folder']): void {
+function warmRemainingFoldersInBackground(skipFolder: SampleFolder): void {
   if (bgDecodeStarted || typeof window === 'undefined') return;
   bgDecodeStarted = true;
 
   const run = () => {
-    const folders = Object.keys(SAMPLE_PACK_MANIFEST) as Array<SamplePackConfig['folder']>;
+    const folders = Object.keys(SAMPLE_PACK_MANIFEST) as Array<SampleFolder>;
     for (const folder of folders) {
       if (folder === skipFolder) continue;
       const urls = SAMPLE_PACK_MANIFEST[folder];
@@ -154,7 +177,7 @@ function warmRemainingFoldersInBackground(skipFolder: SamplePackConfig['folder']
  * Returns null if all files fail or timeout expires (triggering graceful synth fallback).
  */
 export async function getDecodedFolderBuffers(
-  folder: SamplePackConfig['folder'],
+  folder: SampleFolder,
   urls: Record<string, string>,
   timeoutMs = 5000
 ): Promise<Record<string, AudioBuffer> | null> {

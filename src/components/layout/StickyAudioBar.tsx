@@ -34,20 +34,20 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
     canTogglePause,
   } = playback;
 
-  // Mini 32-bar 4-stage climax waveform for lab-climax mode (0..16s = 0.5s per bar)
+  // Mini 32-bar 8-measure showcase waveform for lab-climax mode (Intro 2m -> Build-up 2m -> Drop 4m)
   const climaxMiniBars = useMemo(() => {
-    const bars: Array<{ sec: number; height: number; color: string }> = [];
+    const bars: Array<{ ratio: number; height: number; color: string }> = [];
     for (let i = 0; i < 32; i++) {
-      const sec = i * 0.5;
-      if (sec < 4) {
-        bars.push({ sec, height: 24 + (i % 2) * 12, color: '#64748B' });
-      } else if (sec < 7.5) {
-        const t = (sec - 4) / 3.5;
-        bars.push({ sec, height: 30 + t * 54, color: '#6EE7B7' });
-      } else if (sec < 8) {
-        bars.push({ sec, height: 10, color: '#94A3B8' });
+      const ratio = i / 32;
+      if (ratio < 0.25) {
+        bars.push({ ratio, height: 22 + (i % 2) * 12, color: '#64748B' });
+      } else if (ratio < 0.46) {
+        const t = (ratio - 0.25) / 0.21;
+        bars.push({ ratio, height: 28 + t * 56, color: '#6EE7B7' });
+      } else if (ratio < 0.5) {
+        bars.push({ ratio, height: 10, color: '#94A3B8' });
       } else {
-        bars.push({ sec, height: i % 2 === 0 ? 92 : 68, color: '#10B981' });
+        bars.push({ ratio, height: i % 2 === 0 ? 92 : 68, color: '#10B981' });
       }
     }
     return bars;
@@ -199,13 +199,13 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
               />
             </div>
           ) : isClimaxMode ? (
-            /* Mode 2: 16s 4-Stage Climax Mini Waveform (Stays green & frozen on pause!) */
+            /* Mode 2: 8-Bar Showcase Mini Waveform (Stays green & frozen on pause!) */
             <div
-              aria-label="16 秒高潮结构迷你波形"
+              aria-label="8 小节完整结构迷你波形"
               className="relative w-32 sm:w-48 md:w-64 h-10 px-2.5 py-1.5 rounded-xl bg-[#11141B] border border-[#10B981]/30 flex items-end gap-[2px] overflow-hidden"
             >
               {climaxMiniBars.map((bar, idx) => {
-                const passed = bar.sec <= currentTimeSec;
+                const passed = bar.ratio <= progress;
                 return (
                   <span
                     key={idx}
@@ -221,7 +221,7 @@ export const StickyAudioBar: React.FC<StickyAudioBarProps> = ({ playback }) => {
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute top-1 bottom-1 w-[1.5px] bg-[#E8ECF2]"
-                style={{ left: `${Math.min(98, Math.max(2, (currentTimeSec / 16) * 100))}%` }}
+                style={{ left: `${Math.min(98, Math.max(2, progress * 100))}%` }}
               />
             </div>
           ) : (

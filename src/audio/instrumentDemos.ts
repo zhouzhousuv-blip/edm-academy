@@ -97,7 +97,9 @@ export async function playInstrumentDemo(
 
   const transport = Tone.getTransport();
   transport.bpm.value = plugin.bpm;
-  transport.loop = false;
+  transport.loop = true;
+  transport.loopStart = 0;
+  transport.loopEnd = plugin.loopEnd ?? '4m';
 
   const hasCustomTuning = Boolean(liveTuningStore[instrumentId]);
   const effectiveSidechainDepth =
@@ -133,30 +135,20 @@ export async function playInstrumentDemo(
   }
 
   // Attach backing drums or silent sidechain clock so Sidechain Depth slider works live
+  const activeBeats = instrumentId === 'riser-snare' ? 15 : undefined;
   if (withDrums && instrumentId !== 'kick-sub') {
     const drumNodes = attachBackingDrums(sessionBus, sidechainBus, {
-      stopAtTime: instrumentId === 'riser-snare' ? '3:3:0' : undefined,
+      activeBeats,
     });
     disposables.push(...drumNodes);
   } else if (instrumentId !== 'kick-sub') {
     // Silent beat clock drives sidechain pumping natively for Supersaw and whenever user raises Sidechain slider
-    const scClock = attachSidechainClock(
-      sidechainBus,
-      instrumentId === 'riser-snare' ? '3:3:0' : undefined
-    );
+    const scClock = attachSidechainClock(sidechainBus, activeBeats);
     disposables.push(scClock);
   }
 
   activeInstrumentId = instrumentId;
   activeRig = rig;
-
-  const stopEventId = transport.scheduleOnce(() => {
-    Tone.getDraw().schedule(() => {
-      if (audioEngine.getState().sourceId === sessionKey && audioEngine.getState().isPlaying) {
-        audioEngine.finishOneShot();
-      }
-    }, Tone.now());
-  }, plugin.durationSec + 0.15);
 
   transport.start('+0.05');
 
@@ -179,19 +171,13 @@ export async function playInstrumentDemo(
     subtitle: `${plugin.meta.englishName} · ${engineTag} · ${plugin.bpm} BPM`,
     bpm: plugin.bpm,
     durationSec: plugin.durationSec,
-    loop: false,
+    loop: true,
     instruments: usedInstruments,
     canTogglePause: true,
-    onReplay: () => playInstrumentDemo(instrumentId, withDrums, true),
     onStop: () => {
       if (activeRig === rig) {
         activeRig = null;
         activeInstrumentId = null;
-      }
-      try {
-        transport.clear(stopEventId);
-      } catch {
-        // ignore
       }
       fadeOutAndDisposeSession(sessionBus, disposables, 0.05);
     },

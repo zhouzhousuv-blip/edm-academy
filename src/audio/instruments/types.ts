@@ -24,10 +24,19 @@ export interface InstrumentTuningLabels {
   spreadHint: string;
 }
 
+export type SampleFolder =
+  | 'piano'
+  | 'guitar-acoustic'
+  | 'violin'
+  | 'drums'
+  | 'supersaw'
+  | 'pad'
+  | 'fx';
+
 export interface SamplePackConfig {
   /** Subfolder under public/samples/ */
-  folder: 'piano' | 'guitar-acoustic' | 'violin';
-  /** Standard Tone.js note names mapped to # -free local filenames (e.g. "F#3": "Fs3.mp3") */
+  folder: SampleFolder;
+  /** Standard Tone.js note names (or one-shot keys) mapped to #-free local filenames (e.g. "F#3": "Fs3.mp3") */
   urls: Record<string, string>;
 }
 
@@ -53,8 +62,10 @@ export interface InstrumentPlugin {
   engineType: InstrumentEngineType;
   sampleConfig?: SamplePackConfig;
   bpm: number;
-  /** Total demo duration in seconds (2–4 bars) */
+  /** Total demo duration in seconds (2–5 bars, matches Transport loopEnd) */
   durationSec: number;
+  /** Tone.Transport loopEnd marker (defaults to '4m') */
+  loopEnd?: string;
   /** Whether the demo natively pulses sidechain even in solo mode */
   nativeSoloSidechain?: boolean;
   defaultParams: InstrumentTuningParams;

@@ -131,7 +131,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               CC BY 3.0
             </a>
-            ) ·{' '}
+            ) 等开源采样 ·{' '}
             <button
               type="button"
               onClick={onOpenCredits}

@@ -170,6 +170,122 @@ export const OpenSourceCreditsModal: React.FC<OpenSourceCreditsModalProps> = ({
               </p>
             </div>
           </section>
+
+          {/* Interactive Lab EDM Drum & Riser Samples (CC0 1.0) */}
+          <section
+            aria-label="互动实验室电子鼓与扫频采样致谢"
+            className="rounded-xl bg-[#13161D] border border-white/[0.06] p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="text-[14px] font-semibold text-[#E8ECF2]">
+                电子鼓组与上升扫频采样（互动实验室）
+              </h3>
+              <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#20242E] text-[#10B981]">
+                CC0 1.0
+              </span>
+            </div>
+            <ul className="space-y-1.5 text-[12px] text-[#9AA3B2] list-disc pl-4">
+              <li>
+                <span className="text-[#E8ECF2]/90">
+                  底鼓 Kick / 军鼓 Snare / 拍手 Clap / 闭镲 / 开镲 / 爆发镲片
+                </span>
+                ：源自{' '}
+                <a
+                  href="https://github.com/Boochi44/free-drum-samples"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#10B981] hover:text-[#34D399] underline underline-offset-2"
+                >
+                  Boochi44/free-drum-samples
+                </a>
+                （
+                <a
+                  href="https://creativecommons.org/publicdomain/zero/1.0/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-[#E8ECF2] underline underline-offset-2"
+                >
+                  CC0 1.0
+                </a>
+                ；部分单发衍生自 Edward Loveall 的 TR-808 录音，CC0）。
+              </li>
+              <li>
+                <span className="text-[#E8ECF2]/90">上升扫频（Riser）</span>：源自{' '}
+                <a
+                  href="https://freesound.org/people/deadrobotmusic/sounds/669969/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#10B981] hover:text-[#34D399] underline underline-offset-2"
+                >
+                  Freesound #669969 — white noise build by deadrobotmusic
+                </a>
+                （CC0 1.0）。
+              </li>
+            </ul>
+            <p className="text-[11px] text-[#7C8596]">
+              处理说明：已对原始素材裁切冗余尾段静音、添加平滑淡出并统一峰值响度，压缩为轻量 MP3 本地托管。
+            </p>
+          </section>
+
+          {/* Interactive Lab Synth Samples (MIT + CC BY 3.0) */}
+          <section
+            aria-label="互动实验室电音合成器采样致谢"
+            className="rounded-xl bg-[#13161D] border border-white/[0.06] p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="text-[14px] font-semibold text-[#E8ECF2]">
+                电音合成器采样（Supersaw / Pad）
+              </h3>
+              <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#20242E] text-[#10B981]">
+                MIT / CC BY 3.0
+              </span>
+            </div>
+            <ul className="space-y-1.5 text-[12px] text-[#9AA3B2] list-disc pl-4">
+              <li>
+                <span className="text-[#E8ECF2]/90">
+                  Supersaw 主音（superSaw）
+                </span>
+                ：源自{' '}
+                <a
+                  href="https://github.com/scribbletune/sampler"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#10B981] hover:text-[#34D399] underline underline-offset-2"
+                >
+                  scribbletune/sampler
+                </a>
+                （Copyright (c) 2018 Scribbletune，MIT License）。
+              </li>
+              <li>
+                <span className="text-[#E8ECF2]/90">
+                  和弦垫（Pad · pad_3_polysynth）
+                </span>
+                ：源自{' '}
+                <a
+                  href="https://github.com/gleitz/midi-js-soundfonts"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#10B981] hover:text-[#34D399] underline underline-offset-2"
+                >
+                  gleitz/midi-js-soundfonts
+                </a>
+                （Copyright (C) 2012 Benjamin Gleitzman，MIT）所打包的{' '}
+                <span className="text-[#E8ECF2]/90">FluidR3_GM</span> SoundFont（Frank Wen，
+                <a
+                  href="https://creativecommons.org/licenses/by/3.0/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#10B981] hover:text-[#34D399] underline underline-offset-2"
+                >
+                  CC BY 3.0
+                </a>
+                ）。
+              </li>
+            </ul>
+            <p className="text-[11px] text-[#7C8596]">
+              变更说明（CC BY 3.0）：Pad 素材仅精选 C3 / G3 / C4 / G4 四个跨八度单音，统一峰值响度至 -3 dB 并加尾端平滑淡出，以适配浏览器多音部实时演奏。
+            </p>
+          </section>
         </div>
 
         {/* Footer Actions */}

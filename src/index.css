@@ -236,3 +236,48 @@ input[type="range"].studio-slider::-moz-range-thumb {
 .playing-pulse {
   animation: pulseRing 1.8s infinite;
 }
+
+/* Horizontal pill bar: sleek scrollbar-free look with touch/wheel/chevron scrolling */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Custom preset pill delete button: hidden until hover on mouse devices, reachable on touch */
+.custom-preset-delete {
+  max-width: 18px;
+  opacity: 0.72;
+  margin-left: 2px;
+  transition:
+    max-width 160ms var(--ease-standard),
+    opacity 160ms var(--ease-standard),
+    margin-left 160ms var(--ease-standard),
+    color 150ms var(--ease-standard),
+    background-color 150ms var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .custom-preset-delete {
+    max-width: 0;
+    opacity: 0;
+    margin-left: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .group:hover .custom-preset-delete,
+  .group:focus-within .custom-preset-delete {
+    max-width: 18px;
+    opacity: 1;
+    margin-left: 2px;
+    pointer-events: auto;
+  }
+
+  .btn-studio .custom-preset-delete:hover svg {
+    color: #EF4444;
+  }
+}

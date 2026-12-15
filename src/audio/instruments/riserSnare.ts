@@ -8,8 +8,9 @@ export const riserSnarePlugin: InstrumentPlugin = {
   iconId: 'riser-snare',
   engineType: 'synth',
   bpm: 128,
-  // 4 full bars build-up (7.5s, last beat 3:3:0-4:0:0 is vacuum silence) + Drop Impact tail at 4:0:0 -> 9.0s
-  durationSec: 9.0,
+  // 4 full bars build-up (7.5s, last beat 3:3:0-4:0:0 is vacuum silence) + 1 bar Drop Impact tail (4:0:0-5:0:0) = 5 bars (9.375s)
+  durationSec: (60 / 128) * 20,
+  loopEnd: '5m',
   defaultParams: {
     cutoffHz: 9500,
     attackDecay: 0.08,
@@ -110,9 +111,13 @@ export const riserSnarePlugin: InstrumentPlugin = {
     const scheduledIds: number[] = [];
 
     // Schedule 4-bar sweep climaxing cleanly right before the 1-beat pre-drop silence (3:3:0 = 7.03125s)
-    // Main dramatic exponential filter climb spans the peak 4.0s from 3.0s -> 7.0s (220Hz -> 9500Hz)
+    // Uses repeating transport.schedule() so every loop iteration sweeps and drops identically
     scheduledIds.push(
-      transport.scheduleOnce((time) => {
+      transport.schedule((time) => {
+        riserFilter.frequency.cancelScheduledValues(time);
+        riserNoise.volume.cancelScheduledValues(time);
+        pitchRiser.frequency.cancelScheduledValues(time);
+
         riserNoise.triggerAttack(time);
         riserFilter.frequency.setValueAtTime(220, time);
         riserFilter.frequency.exponentialRampToValueAtTime(420, time + 3.0);
@@ -132,7 +137,7 @@ export const riserSnarePlugin: InstrumentPlugin = {
 
     // Instant vacuum silence on the last beat of bar 4 (3:3:0)
     scheduledIds.push(
-      transport.scheduleOnce((time) => {
+      transport.schedule((time) => {
         riserNoise.triggerRelease(time);
         pitchRiser.triggerRelease(time);
       }, '3:3:0')
@@ -140,7 +145,7 @@ export const riserSnarePlugin: InstrumentPlugin = {
 
     // Massive Drop Kick + Impact Crash at bar 5 beat 1 (4:0:0)
     scheduledIds.push(
-      transport.scheduleOnce((time) => {
+      transport.schedule((time) => {
         dropKick.triggerAttackRelease('C1', '2n', time);
         dropCrash.triggerAttackRelease('1n', time);
       }, '4:0:0')

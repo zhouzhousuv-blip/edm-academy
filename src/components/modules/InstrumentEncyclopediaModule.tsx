@@ -432,7 +432,7 @@ export const InstrumentEncyclopediaModule: React.FC<InstrumentEncyclopediaModule
                           >
                             <div className="text-[13px] font-semibold text-[#E8ECF2]">
                               {ex.artist}{' '}
-                              <span className="text-[#34D399] font-medium">
+                              <span className="text-[#9AA3B2] font-medium">
                                 {ex.track}
                               </span>
                             </div>
