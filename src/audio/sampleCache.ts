@@ -40,6 +40,12 @@ export const SAMPLE_PACK_MANIFEST: Record<SampleFolder, Record<string, string>> 
     C4: 'C4.mp3',
     G4: 'G4.mp3',
   },
+  vocal: {
+    C4: 'C4.mp3',
+    G4: 'G4.mp3',
+    C5: 'C5.mp3',
+    G5: 'G5.mp3',
+  },
   fx: {
     riser: 'riser.mp3',
   },
@@ -60,7 +66,7 @@ function cacheKey(folder: SampleFolder, filename: string): string {
 }
 
 // Bump when replacing localized sample files to immediately bypass browser force-cache
-const SAMPLE_ASSET_VERSION = '3';
+const SAMPLE_ASSET_VERSION = '4';
 
 function fetchSampleBytes(
   folder: SampleFolder,

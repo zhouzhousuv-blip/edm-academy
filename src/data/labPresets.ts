@@ -1,8 +1,51 @@
+import { InstrumentId } from '../types/edm';
+
 export type LabGenreKey = 'epic' | 'sunny' | 'emotional' | 'tropical' | 'anime';
 export type LabStepId = 'drums' | 'melody' | 'drop';
 export type DrumTrackId = 'kick' | 'snare' | 'clap' | 'chat' | 'ohat';
+export type LeadTimbreId = 'supersaw' | 'pluck' | 'vocal' | 'piano';
+export type IntroStyleId = 'piano-strings' | 'acoustic-guitar' | 'piano';
 export type BassPatternId = 'root_hold' | 'eighth_pump' | 'offbeat' | 'syncopated';
 export type PadStyleId = 'sustain' | 'stab' | 'arp';
+
+export const LEAD_TIMBRE_OPTIONS: Array<{
+  id: LeadTimbreId;
+  name: string;
+  hint: string;
+  instrumentId: InstrumentId;
+}> = [
+  {
+    id: 'supersaw',
+    name: '超锯齿',
+    hint: '7 声部锯齿巨墙，音乐节副歌炸裂主音',
+    instrumentId: 'supersaw-synth',
+  },
+  {
+    id: 'pluck',
+    name: '拨弦合成器',
+    hint: '清脆弹跳颗粒感，热带电音与电玩冲刺标配',
+    instrumentId: 'pluck-synth',
+  },
+  {
+    id: 'vocal',
+    name: '人声切片',
+    hint: '切分元音抓耳 Hook，自带人声温度与洗脑律动',
+    instrumentId: 'vocal-chops',
+  },
+  {
+    id: 'piano',
+    name: '大混响钢琴',
+    hint: '空灵回声钢琴主线，适合唯美或情绪抒情段落',
+    instrumentId: 'reverb-piano',
+  },
+];
+
+export const LEAD_TIMBRE_INSTRUMENT_MAP: Record<LeadTimbreId, InstrumentId> = {
+  supersaw: 'supersaw-synth',
+  pluck: 'pluck-synth',
+  vocal: 'vocal-chops',
+  piano: 'reverb-piano',
+};
 
 export type DrumPatternMap = Record<DrumTrackId, boolean[]>;
 
@@ -47,6 +90,8 @@ export interface LabGenrePresetConfig {
   drumPresets: DrumSkeletonPreset[];
   melody: (number | null)[];
   melodyPresets: LabMelodyPreset[];
+  leadTimbre: LeadTimbreId;
+  introStyle: IntroStyleId;
   bassPattern: BassPatternId;
   padStyle: PadStyleId;
 }
@@ -56,6 +101,7 @@ export interface LabGenreDraft {
   bpm: number;
   drums: DrumPatternMap;
   melody: (number | null)[];
+  leadTimbre: LeadTimbreId;
   chords: [string, string, string, string];
   bassPattern: BassPatternId;
   padStyle: PadStyleId;
@@ -144,6 +190,8 @@ export const GENRE_PRESETS: Record<LabGenreKey, LabGenrePresetConfig> = {
         melody: [3, 5, 3, 0, 2, null, 3, 5, 2, 4, 2, 0, 1, 2, 4, null],
       },
     ],
+    leadTimbre: 'supersaw',
+    introStyle: 'piano-strings',
     bassPattern: 'root_hold',
     padStyle: 'sustain',
   },
@@ -221,6 +269,8 @@ export const GENRE_PRESETS: Record<LabGenreKey, LabGenrePresetConfig> = {
         melody: [1, null, null, 3, 0, null, null, 1, 2, null, null, 3, 4, null, 3, null],
       },
     ],
+    leadTimbre: 'supersaw',
+    introStyle: 'acoustic-guitar',
     bassPattern: 'offbeat',
     padStyle: 'stab',
   },
@@ -298,6 +348,8 @@ export const GENRE_PRESETS: Record<LabGenreKey, LabGenrePresetConfig> = {
         melody: [3, 2, null, 3, 4, 5, null, 4, 2, 1, null, 2, 3, 1, 0, null],
       },
     ],
+    leadTimbre: 'supersaw',
+    introStyle: 'piano-strings',
     bassPattern: 'root_hold',
     padStyle: 'stab',
   },
@@ -375,6 +427,8 @@ export const GENRE_PRESETS: Record<LabGenreKey, LabGenrePresetConfig> = {
         melody: [5, null, 4, 2, 4, null, 2, 1, 2, null, 1, 0, 1, null, 2, 4],
       },
     ],
+    leadTimbre: 'pluck',
+    introStyle: 'piano',
     bassPattern: 'syncopated',
     padStyle: 'arp',
   },
@@ -452,6 +506,8 @@ export const GENRE_PRESETS: Record<LabGenreKey, LabGenrePresetConfig> = {
         melody: [3, null, 2, 1, 0, null, 1, 2, 3, null, 1, 0, null, 2, 1, 0],
       },
     ],
+    leadTimbre: 'pluck',
+    introStyle: 'piano',
     bassPattern: 'eighth_pump',
     padStyle: 'arp',
   },
@@ -596,6 +652,7 @@ export function createDefaultDraft(genreKey: LabGenreKey): LabGenreDraft {
     bpm: preset.bpm,
     drums: createDrumMapFromIndices(preset.drums),
     melody: [...preset.melody],
+    leadTimbre: preset.leadTimbre,
     chords: [...preset.chords] as [string, string, string, string],
     bassPattern: preset.bassPattern,
     padStyle: preset.padStyle,
@@ -629,6 +686,15 @@ export interface SavedLabPreset {
 }
 
 export function cloneLabDraft(draft: LabGenreDraft): LabGenreDraft {
+  const defaultTimbre = GENRE_PRESETS[draft.genreKey].leadTimbre;
+  const leadTimbre: LeadTimbreId =
+    draft.leadTimbre === 'supersaw' ||
+    draft.leadTimbre === 'pluck' ||
+    draft.leadTimbre === 'vocal' ||
+    draft.leadTimbre === 'piano'
+      ? draft.leadTimbre
+      : defaultTimbre;
+
   return {
     genreKey: draft.genreKey,
     bpm: draft.bpm,
@@ -640,6 +706,7 @@ export function cloneLabDraft(draft: LabGenreDraft): LabGenreDraft {
       ohat: [...draft.drums.ohat],
     },
     melody: [...draft.melody],
+    leadTimbre,
     chords: [...draft.chords] as [string, string, string, string],
     bassPattern: draft.bassPattern,
     padStyle: draft.padStyle,
@@ -673,11 +740,13 @@ export function getModifiedSteps(
     if (drums) break;
   }
 
-  let melody = false;
-  for (let i = 0; i < 16; i++) {
-    if (draft.melody[i] !== base.melody[i]) {
-      melody = true;
-      break;
+  let melody = (draft.leadTimbre ?? base.leadTimbre) !== base.leadTimbre;
+  if (!melody) {
+    for (let i = 0; i < 16; i++) {
+      if (draft.melody[i] !== base.melody[i]) {
+        melody = true;
+        break;
+      }
     }
   }
   if (!melody) {

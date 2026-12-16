@@ -31,6 +31,7 @@ import {
   LabGenreDraft,
   LabGenreKey,
   LabStepId,
+  LeadTimbreId,
   PadStyleId,
   SavedLabPreset,
 } from '../../data/labPresets';
@@ -65,7 +66,7 @@ const STEP_TABS: Array<{
     title: '旋律拼贴',
     mobileTitle: '旋律',
     guide:
-      '还是 16 格，但竖着变成了音高：越往上音越高。点一格就会在那个时刻放一个音，用的是超锯齿主音 Supersaw（采样音色）——流派已经帮你写好一条，改哪格都行。底下四格是这段的和弦进行，旋律贴着和弦走就不会难听——点任意一格和弦就能换一个，贝斯和和弦垫会跟着走。试听时你的鼓点会一起响，旋律是长在骨架上的。',
+      '还是 16 格，但竖着变成了音高：越往上音越高。点一格就会在那个时刻放一个音，上方可以随时切换旋律配方和主音乐器（超锯齿、拨弦、人声切片、钢琴）——流派已经帮你配好了一套，改哪格都行。底下四格是这段的和弦进行，旋律贴着和弦走就不会难听——点任意一格和弦就能换一个，贝斯和和弦垫会跟着走。试听时你的鼓点会一起响，旋律是长在骨架上的。',
   },
   {
     id: 'drop',
@@ -474,6 +475,13 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
     }));
   };
 
+  const handleChangeLeadTimbre = (nextTimbre: LeadTimbreId) => {
+    updateCurrentDraft((prev) => ({
+      ...prev,
+      leadTimbre: nextTimbre,
+    }));
+  };
+
   const handleChangeChord = (slotIndex: number, nextChord: string) => {
     updateCurrentDraft((prev) => {
       const nextChords = [...prev.chords] as [string, string, string, string];
@@ -543,7 +551,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
           互动实验室
         </h1>
         <p className="text-[14px] text-[#9AA3B2] mt-1.5 max-w-2xl leading-relaxed">
-          零乐理也能 3 步拼出一段高燃电音：先搭鼓点骨架，再点安全音阶旋律，最后拼装 Drop 一键连播完整 8 小节。
+          我们提供了几个流派，建议先体验它们之间的律动，在此基础上再 DIY 属于自己风格的 Drop 并保存。
         </p>
       </div>
 
@@ -796,12 +804,12 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
           </div>
         </div>
 
-        {/* 3-Step Non-Linear Interactive Stepper + Per-Step Plain-Language Guide */}
+        {/* 3-Step Segmented Tabs with Number Badges, Flow Arrows & Per-Step Plain-Language Guide */}
         <div className="mt-4 space-y-3 pb-8 border-b border-white/[0.06]">
           <div
             role="tablist"
             aria-label="三步编曲导航"
-            className="flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 w-full"
+            className="flex items-center gap-1 sm:gap-1.5 w-full rounded-xl bg-[#13161D] border border-white/[0.06] p-1"
           >
             {STEP_TABS.map((tab, idx) => {
               const isSelected = tab.id === activeStep;
@@ -814,7 +822,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
                     role="tab"
                     aria-selected={isSelected}
                     onClick={() => setActiveStep(tab.id)}
-                    className={`group inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border text-[12px] sm:text-[13px] theme-transition cursor-pointer whitespace-nowrap ${
+                    className={`group flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-2 rounded-lg border text-[12px] sm:text-[13px] theme-transition cursor-pointer whitespace-nowrap ${
                       isSelected
                         ? 'bg-[#10B981]/14 border-[#10B981]/45 text-[#E8ECF2] font-semibold'
                         : isPassed
@@ -840,9 +848,9 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
                   {idx < STEP_TABS.length - 1 && (
                     <span
                       aria-hidden="true"
-                      className="inline-flex items-center shrink-0 select-none text-[#64748B]/55"
+                      className="inline-flex items-center justify-center shrink-0 px-0.5 sm:px-1 select-none text-[#64748B]/55"
                     >
-                      <span className="hidden sm:block w-4 h-px bg-white/[0.12]" />
+                      <span className="hidden sm:block w-3.5 h-px bg-white/[0.14]" />
                       <ChevronRight className="w-3.5 h-3.5 sm:-ml-1.5" />
                     </span>
                   )}
@@ -852,7 +860,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
           </div>
 
           {/* Current Step Plain-Language Guide */}
-          <p className="text-[12.5px] sm:text-[13px] text-[#9AA3B2] leading-relaxed max-w-2xl">
+          <p className="text-[12.5px] sm:text-[13px] text-[#9AA3B2] leading-relaxed">
             {STEP_TABS[activeStepIndex]?.guide}
           </p>
         </div>
@@ -875,6 +883,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
             <MelodyCollageStep
               genreKey={activeGenreKey}
               melody={activeDraft.melody}
+              leadTimbre={activeDraft.leadTimbre}
               chords={activeDraft.chords}
               currentMelodyStep={isLabPlaying ? visual.melodyStep : null}
               currentChordIndex={isLabPlaying ? visual.chordIndex : null}
@@ -882,6 +891,7 @@ export const LabModule: React.FC<LabModuleProps> = ({ playback }) => {
               onToggleLoop={handleToggleStepLoop}
               onToggleMelodyCell={handleToggleMelodyCell}
               onApplyMelodyPreset={handleApplyMelodyPreset}
+              onChangeLeadTimbre={handleChangeLeadTimbre}
               onChangeChord={handleChangeChord}
             />
           )}

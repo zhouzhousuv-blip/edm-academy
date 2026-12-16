@@ -31,6 +31,7 @@ export type SampleFolder =
   | 'drums'
   | 'supersaw'
   | 'pad'
+  | 'vocal'
   | 'fx';
 
 export interface SamplePackConfig {

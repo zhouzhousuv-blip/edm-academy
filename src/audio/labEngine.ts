@@ -4,20 +4,26 @@ import {
   CHORD_VOICINGS,
   DrumTrackId,
   GENRE_PRESETS,
+  IntroStyleId,
   LabGenreDraft,
   LabStepId,
+  LEAD_TIMBRE_INSTRUMENT_MAP,
+  LeadTimbreId,
   PadStyleId,
 } from '../data/labPresets';
 import { InstrumentId } from '../types/edm';
+import { detectDeviceCapability } from '../utils/deviceCapability';
 import { audioEngine } from './audioEngine';
 import { loadSamplerSafe } from './instruments/types';
 import { createSessionBus, fadeOutAndDisposeSession } from './masterBus';
 import { getDecodedFolderBuffers, SAMPLE_PACK_MANIFEST } from './sampleCache';
 import {
+  createStudioGuitar,
   createStudioKick,
   createStudioPiano,
   createStudioSnare,
   DisposableLike,
+  GuitarVoiceHandle,
   KickVoiceHandle,
   PianoVoiceHandle,
   SnareVoiceHandle,
@@ -103,32 +109,51 @@ let activeMode: LabPlayMode = 'idle';
 let fullStartTickOffset = 0; // 0 for Intro (Bar 1), 32 for Build-up (Bar 3)
 let labRequestToken = 0;
 
+function dedupeInstruments(ids: InstrumentId[]): InstrumentId[] {
+  return Array.from(new Set(ids));
+}
+
 function computeActiveInstruments(
   draft: LabGenreDraft,
   mode: LabPlayMode,
   step: LabStepId,
   phase: LabTimelinePhase
 ): InstrumentId[] {
+  const leadInst: InstrumentId =
+    LEAD_TIMBRE_INSTRUMENT_MAP[draft.leadTimbre ?? 'supersaw'] ?? 'supersaw-synth';
+  const introStyle = GENRE_PRESETS[draft.genreKey].introStyle;
+
   if (mode === 'full-8bar') {
-    if (phase === 'intro') return ['reverb-piano', 'supersaw-synth'];
-    if (phase === 'buildup') {
-      return draft.layers.riser
-        ? ['reverb-piano', 'riser-snare', 'supersaw-synth']
-        : ['reverb-piano', 'riser-snare'];
+    if (phase === 'intro') {
+      if (introStyle === 'acoustic-guitar') {
+        return dedupeInstruments(['acoustic-guitar', 'synth-pad', leadInst]);
+      }
+      if (introStyle === 'piano-strings') {
+        return dedupeInstruments(['reverb-piano', 'orchestral-strings', 'synth-pad', leadInst]);
+      }
+      return dedupeInstruments(['reverb-piano', 'synth-pad', leadInst]);
     }
+    if (phase === 'buildup') {
+      const list: InstrumentId[] = ['synth-pad', 'riser-snare'];
+      if (introStyle === 'piano-strings') list.push('orchestral-strings');
+      if (draft.layers.riser) list.push(leadInst);
+      return dedupeInstruments(list);
+    }
+    if (phase === 'breath') return [];
   }
   if (mode === 'step-loop' && step === 'drums') {
-    return ['kick-sub', 'riser-snare'];
+    return ['kick-sub', 'clap-snare', 'hi-hat'];
   }
   if (mode === 'step-loop' && step === 'melody') {
-    return ['kick-sub', 'supersaw-synth', 'reverb-piano'];
+    return dedupeInstruments(['kick-sub', leadInst, 'synth-bass', 'synth-pad']);
   }
   const list: InstrumentId[] = [];
-  if (draft.layers.drums || draft.layers.bass) list.push('kick-sub');
-  if (draft.layers.lead) list.push('supersaw-synth');
-  if (draft.layers.pad) list.push('reverb-piano');
+  if (draft.layers.drums) list.push('kick-sub', 'clap-snare', 'hi-hat');
+  if (draft.layers.bass) list.push('synth-bass');
+  if (draft.layers.lead) list.push(leadInst);
+  if (draft.layers.pad) list.push('synth-pad');
   if (draft.layers.riser && mode === 'full-8bar') list.push('riser-snare');
-  return list.length > 0 ? list : ['reverb-piano'];
+  return list.length > 0 ? dedupeInstruments(list) : ['synth-pad'];
 }
 
 export function updateLabLiveDraft(draft: LabGenreDraft, activeStep: LabStepId) {
@@ -381,7 +406,13 @@ interface LabAudioRig {
   triggerClosedHat: (time: number, vel?: number) => void;
   triggerOpenHat: (time: number, vel?: number) => void;
   triggerDropCrash: (time: number, vel?: number) => void;
-  triggerLead: (pitch: string, dur: Tone.Unit.Time, time: number, vel?: number) => void;
+  triggerLead: (
+    pitch: string,
+    dur: Tone.Unit.Time,
+    time: number,
+    vel?: number,
+    timbre?: LeadTimbreId
+  ) => void;
   triggerBass: (
     note: string,
     dur: Tone.Unit.Time,
@@ -396,16 +427,19 @@ interface LabAudioRig {
   leadFilter: Tone.Filter;
   padFilter: Tone.Filter;
   pianoBed: PianoVoiceHandle | null;
+  guitarBed: GuitarVoiceHandle | null;
+  triggerStrings: ((notes: string[], dur: Tone.Unit.Time, time: number, vel?: number) => void) | null;
   disposables: DisposableLike[];
 }
 
 async function createLabAudioRig(options: {
-  includeIntroPiano: boolean;
+  introStyle?: IntroStyleId | null;
   isCancelled: () => boolean;
 }): Promise<LabAudioRig> {
   // Load localized EDM samples in parallel from memory cache (0ms after first decode, fallback on timeout/failure)
   // Bass uses a dedicated dual-layer EDM synthesizer (pure Sub Bass + Reese/Pluck Mid-Bass) for true studio EDM punch & pitch accuracy.
-  const [drumBuffers, supersawSampler, padSampler, fxBuffers] =
+  const needStrings = options.introStyle === 'piano-strings';
+  const [drumBuffers, supersawSampler, padSampler, vocalSampler, pianoLeadSampler, violinSampler, fxBuffers] =
     await Promise.all([
       getDecodedFolderBuffers('drums', SAMPLE_PACK_MANIFEST.drums, 3000),
       loadSamplerSafe({
@@ -424,6 +458,32 @@ async function createLabAudioRig(options: {
         volume: -9,
         timeoutMs: 3000,
       }),
+      loadSamplerSafe({
+        folder: 'vocal',
+        urls: SAMPLE_PACK_MANIFEST.vocal,
+        attack: 0.008,
+        release: 0.16,
+        volume: -4.5,
+        timeoutMs: 3000,
+      }),
+      loadSamplerSafe({
+        folder: 'piano',
+        urls: SAMPLE_PACK_MANIFEST.piano,
+        attack: 0.005,
+        release: 1.5,
+        volume: -5.5,
+        timeoutMs: 3000,
+      }),
+      needStrings
+        ? loadSamplerSafe({
+            folder: 'violin',
+            urls: SAMPLE_PACK_MANIFEST.violin,
+            attack: 0.32,
+            release: 1.15,
+            volume: -13.5,
+            timeoutMs: 3000,
+          })
+        : Promise.resolve(null),
       getDecodedFolderBuffers('fx', SAMPLE_PACK_MANIFEST.fx, 3000),
     ]);
 
@@ -459,6 +519,9 @@ async function createLabAudioRig(options: {
   if (options.isCancelled()) {
     supersawSampler?.dispose();
     padSampler?.dispose();
+    vocalSampler?.dispose();
+    pianoLeadSampler?.dispose();
+    violinSampler?.dispose();
     const dummyLeadFilter = new Tone.Filter();
     const dummyPadFilter = new Tone.Filter();
     disposables.push(dummyLeadFilter, dummyPadFilter);
@@ -479,6 +542,8 @@ async function createLabAudioRig(options: {
       leadFilter: dummyLeadFilter,
       padFilter: dummyPadFilter,
       pianoBed: null,
+      guitarBed: null,
+      triggerStrings: null,
       disposables,
     };
   }
@@ -573,12 +638,12 @@ async function createLabAudioRig(options: {
     }
   };
 
-  // 2. Supersaw Lead -> SidechainBus (MIT scribbletune/sampler superSaw + Fatsawtooth Fallback)
+  // 2. Multi-Timbre Lead Bus -> SidechainBus (Live switchable during playback: Supersaw / Pluck / Vocal Chops / Reverb Piano)
   const leadReverb = new Tone.Reverb({ decay: 2.2, wet: 0.24 }).connect(sidechainBus);
   const leadDelay = new Tone.PingPongDelay({
     delayTime: '8n',
-    feedback: 0.15,
-    wet: 0.14,
+    feedback: 0.16,
+    wet: 0.15,
   }).connect(leadReverb);
   const leadChorus = new Tone.Chorus({
     frequency: 1.8,
@@ -599,6 +664,7 @@ async function createLabAudioRig(options: {
     rolloff: -12,
   }).connect(leadFilter);
 
+  // 2a. Supersaw Lead (MIT scribbletune/sampler superSaw + Fatsawtooth Fallback)
   let leadFallback: Tone.PolySynth<Tone.Synth> | null = null;
   if (supersawSampler) {
     supersawSampler.connect(leadHp);
@@ -612,7 +678,103 @@ async function createLabAudioRig(options: {
     disposables.push(leadFallback);
   }
 
-  const triggerLead = (pitch: string, dur: Tone.Unit.Time, time: number, vel = 0.88) => {
+  // 2b. Pluck Lead (Crisp 3-voice fatsawtooth filter-envelope pluck -> shared leadFilter/delay/reverb)
+  const pluckLead = new Tone.PolySynth(Tone.MonoSynth, {
+    oscillator: { type: 'fatsawtooth', count: 3, spread: 22 },
+    filter: { type: 'lowpass', Q: 2.1, rolloff: -12 },
+    filterEnvelope: {
+      attack: 0.002,
+      decay: 0.15,
+      sustain: 0.04,
+      release: 0.16,
+      baseFrequency: 240,
+      octaves: 3.9,
+    },
+    envelope: { attack: 0.002, decay: 0.18, sustain: 0.03, release: 0.15 },
+    volume: -8.5,
+  }).connect(leadHp);
+  disposables.push(pluckLead);
+
+  // 2c. Vocal Chops Lead (Localized FluidR3_GM voice_oohs + presence EQ + formant fallback)
+  const vocalPresence = new Tone.EQ3({
+    low: -2,
+    mid: 2.5,
+    high: 3.2,
+    lowFrequency: 350,
+    highFrequency: 2800,
+  }).connect(leadFilter);
+  const vocalHp = new Tone.Filter({
+    type: 'highpass',
+    frequency: 240,
+    rolloff: -12,
+  }).connect(vocalPresence);
+  disposables.push(vocalPresence, vocalHp);
+
+  let vocalFallback: Tone.PolySynth<Tone.Synth> | null = null;
+  if (vocalSampler) {
+    vocalSampler.connect(vocalHp);
+    disposables.push(vocalSampler);
+  } else {
+    const vocalFormant = new Tone.Filter({
+      type: 'bandpass',
+      frequency: 1450,
+      Q: 2.1,
+    }).connect(vocalHp);
+    vocalFallback = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: 'fatsawtooth', count: 3, spread: 18 },
+      envelope: { attack: 0.01, decay: 0.14, sustain: 0.48, release: 0.14 },
+      volume: -10.5,
+    }).connect(vocalFormant);
+    disposables.push(vocalFormant, vocalFallback);
+  }
+
+  // 2d. Reverberant Piano Lead (Localized Salamander Piano + FM fallback)
+  let pianoLeadFallback: Tone.PolySynth<Tone.FMSynth> | null = null;
+  if (pianoLeadSampler) {
+    pianoLeadSampler.connect(leadFilter);
+    disposables.push(pianoLeadSampler);
+  } else {
+    pianoLeadFallback = new Tone.PolySynth(Tone.FMSynth, {
+      harmonicity: 2,
+      modulationIndex: 3.2,
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.005, decay: 1.2, sustain: 0.12, release: 1.4 },
+      modulation: { type: 'triangle' },
+      modulationEnvelope: { attack: 0.002, decay: 0.12, sustain: 0.04, release: 0.2 },
+      volume: -9.5,
+    }).connect(leadFilter);
+    disposables.push(pianoLeadFallback);
+  }
+
+  const triggerLead = (
+    pitch: string,
+    dur: Tone.Unit.Time,
+    time: number,
+    vel = 0.88,
+    timbre: LeadTimbreId = 'supersaw'
+  ) => {
+    if (timbre === 'pluck') {
+      pluckLead.triggerAttackRelease(pitch, '16n', time, vel);
+      return;
+    }
+    if (timbre === 'vocal') {
+      const chopDur = dur === '8n.' ? '8n' : dur;
+      if (vocalSampler) {
+        vocalSampler.triggerAttackRelease(pitch, chopDur, time, vel);
+      } else {
+        vocalFallback?.triggerAttackRelease(pitch, chopDur, time, vel);
+      }
+      return;
+    }
+    if (timbre === 'piano') {
+      const pianoDur = dur === '8n.' ? '4n' : dur;
+      if (pianoLeadSampler) {
+        pianoLeadSampler.triggerAttackRelease(pitch, pianoDur, time, vel * 0.94);
+      } else {
+        pianoLeadFallback?.triggerAttackRelease(pitch, pianoDur, time, vel * 0.94);
+      }
+      return;
+    }
     if (supersawSampler) {
       supersawSampler.triggerAttackRelease(pitch, dur, time, vel);
     } else {
@@ -839,17 +1001,75 @@ async function createLabAudioRig(options: {
     riserRev
   );
 
-  // Optional localized Salamander Piano for Intro warmth (automatic FM fallback if samples fail/timeout)
+  // Genre-matched Intro bed instruments (Acoustic Guitar / Piano + Orchestral Strings / Piano)
   let pianoBed: PianoVoiceHandle | null = null;
-  if (options.includeIntroPiano) {
+  let guitarBed: GuitarVoiceHandle | null = null;
+  let triggerStrings: ((notes: string[], dur: Tone.Unit.Time, time: number, vel?: number) => void) | null =
+    null;
+
+  if (options.introStyle === 'acoustic-guitar') {
+    guitarBed = await createStudioGuitar(sidechainBus, {
+      volume: -6.5,
+      reverbWet: 0.24,
+      isCancelled: options.isCancelled,
+    });
+    disposables.push(...guitarBed.disposables);
+  } else if (options.introStyle === 'piano' || options.introStyle === 'piano-strings') {
     pianoBed = await createStudioPiano(sidechainBus, {
-      cutoffHz: 2200,
+      cutoffHz: options.introStyle === 'piano-strings' ? 2200 : 2500,
       reverbDecay: 3.0,
-      reverbWet: 0.42,
-      volume: -11,
+      reverbWet: options.introStyle === 'piano-strings' ? 0.44 : 0.38,
+      volume: -10.5,
       isCancelled: options.isCancelled,
     });
     disposables.push(...pianoBed.disposables);
+  }
+
+  if (options.introStyle === 'piano-strings') {
+    const { isMobile } = detectDeviceCapability();
+    const stringsRev = new Tone.Reverb({
+      decay: isMobile ? 2.4 : 4.0,
+      wet: 0.44,
+    }).connect(sidechainBus);
+    const stringsChorus = new Tone.Chorus({
+      frequency: 1.2,
+      delayTime: 3.0,
+      depth: 0.36,
+      wet: 0.4,
+    })
+      .start()
+      .connect(stringsRev);
+    const stringsHp = new Tone.Filter({
+      type: 'highpass',
+      frequency: 65,
+      rolloff: -12,
+    }).connect(stringsChorus);
+    const stringsLp = new Tone.Filter({
+      type: 'lowpass',
+      frequency: 2200,
+      rolloff: -12,
+    }).connect(stringsHp);
+    disposables.push(stringsLp, stringsHp, stringsChorus, stringsRev);
+
+    if (violinSampler) {
+      violinSampler.connect(stringsLp);
+      disposables.push(violinSampler);
+      triggerStrings = (notes, dur, time, vel = 0.62) => {
+        violinSampler.triggerAttackRelease(notes, dur, time, vel);
+      };
+    } else {
+      const stringsFallback = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: 'fatsawtooth', count: 5, spread: 26 },
+        envelope: { attack: 0.45, decay: 0.35, sustain: 0.84, release: 1.2 },
+        volume: -13,
+      }).connect(stringsLp);
+      disposables.push(stringsFallback);
+      triggerStrings = (notes, dur, time, vel = 0.62) => {
+        stringsFallback.triggerAttackRelease(notes, dur, time, vel);
+      };
+    }
+  } else {
+    violinSampler?.dispose();
   }
 
   return {
@@ -869,6 +1089,8 @@ async function createLabAudioRig(options: {
     leadFilter,
     padFilter,
     pianoBed,
+    guitarBed,
+    triggerStrings,
     disposables,
   };
 }
@@ -1049,7 +1271,7 @@ function triggerDropSectionTick(
       const scaleNotes = GENRE_PRESETS[draft.genreKey].scaleNotes;
       const pitch = scaleNotes[noteRow];
       if (pitch) {
-        rig.triggerLead(pitch, '8n.', time, 0.88);
+        rig.triggerLead(pitch, '8n.', time, 0.88, draft.leadTimbre ?? 'supersaw');
       }
     }
   }
@@ -1095,7 +1317,7 @@ export async function toggleLabStepLoop(
   const isCancelled = () =>
     requestToken !== labRequestToken || audioEngine.getStopGeneration() !== stopGen;
 
-  const rig = await createLabAudioRig({ includeIntroPiano: false, isCancelled });
+  const rig = await createLabAudioRig({ introStyle: null, isCancelled });
   if (isCancelled()) {
     fadeOutAndDisposeSession(rig.sessionBus, rig.disposables, 0.02);
     return;
@@ -1217,8 +1439,12 @@ export async function playLabFull8Bars(
   const isCancelled = () =>
     requestToken !== labRequestToken || audioEngine.getStopGeneration() !== stopGen;
 
+  const genreIntroStyle = GENRE_PRESETS[draft.genreKey].introStyle;
   const rig = await createLabAudioRig({
-    includeIntroPiano: startPhase === 'intro',
+    introStyle:
+      startPhase === 'intro' || (startPhase === 'buildup' && genreIntroStyle === 'piano-strings')
+        ? genreIntroStyle
+        : null,
     isCancelled,
   });
   if (isCancelled()) {
@@ -1285,19 +1511,70 @@ export async function playLabFull8Bars(
           rig.leadFilter.frequency.setValueAtTime(2100, time);
         }
 
-        // Soft low-pass sustained Pad + subtle acoustic piano bloom
+        // Genre-matched Intro bed: Acoustic Guitar (Sunny), Piano + Orchestral Strings (Epic/Emotional), or Piano (Tropical/Anime)
         if (subTick === 0) {
-          rig.triggerPad(voicing.notes, '2n', time, 0.56);
-          rig.pianoBed?.trigger(voicing.notes, '2n', time, 0.52);
+          rig.triggerPad(voicing.notes, '2n', time, 0.52);
         }
 
-        // Softened melody
+        if (genreIntroStyle === 'acoustic-guitar' && rig.guitarBed) {
+          const guitarStrings = [
+            voicing.bass,
+            ...voicing.notes,
+            transposeOctaveUp(voicing.notes[0]),
+          ];
+          if (subTick === 0) {
+            rig.guitarBed.strum(time, guitarStrings, {
+              down: true,
+              dur: '4n',
+              vel: 0.72,
+              spreadMs: 20,
+            });
+          } else if (subTick === 3) {
+            rig.guitarBed.strum(time, guitarStrings, {
+              down: false,
+              dur: '8n',
+              vel: 0.56,
+              spreadMs: 18,
+            });
+          } else if (subTick === 6) {
+            rig.guitarBed.strum(time, guitarStrings, {
+              down: true,
+              dur: '8n',
+              vel: 0.62,
+              spreadMs: 18,
+            });
+          }
+        } else if (genreIntroStyle === 'piano-strings') {
+          if (subTick === 0) {
+            rig.pianoBed?.trigger(voicing.notes, '2n', time, 0.52);
+            rig.triggerStrings?.(
+              [
+                voicing.bass,
+                ...voicing.notes,
+                transposeOctaveUp(voicing.notes[2] ?? voicing.notes[0]),
+              ],
+              '2n',
+              time,
+              0.62
+            );
+          } else if (subTick === 4) {
+            rig.pianoBed?.trigger(transposeOctaveUp(voicing.notes[0]), '4n', time, 0.4);
+          }
+        } else {
+          if (subTick === 0) {
+            rig.pianoBed?.trigger(voicing.notes, '2n', time, 0.54);
+          } else if (subTick === 5) {
+            rig.pianoBed?.trigger(voicing.notes, '8n', time, 0.36);
+          }
+        }
+
+        // Softened melody in the user's chosen lead timbre
         if (localTick % 2 === 0) {
           const noteRow = active.melody[melodyStep];
           if (noteRow !== null && noteRow !== undefined) {
             const pitch = scaleNotes[noteRow];
             if (pitch) {
-              rig.triggerLead(pitch, '8n.', time, 0.44);
+              rig.triggerLead(pitch, '8n.', time, 0.44, active.leadTimbre ?? 'supersaw');
             }
           }
         }
@@ -1352,17 +1629,29 @@ export async function playLabFull8Bars(
           rig.sidechainBus.gain.linearRampToValueAtTime(0.0001, time + 0.018);
         }
 
-        // Rising Pad chords & melody (cut on final 2 ticks only when Pre-Drop Silence is enabled)
+        // Rising Pad chords, cinematic strings swell & melody (cut on final 2 ticks only when Pre-Drop Silence is enabled)
         if (!usePreDropSilence || localTick < 30) {
           if (subTick === 0) {
             rig.triggerPad(voicing.notes, '2n', time, 0.64);
+            if (genreIntroStyle === 'piano-strings') {
+              rig.triggerStrings?.(
+                [
+                  voicing.bass,
+                  ...voicing.notes,
+                  transposeOctaveUp(voicing.notes[2] ?? voicing.notes[0]),
+                ],
+                '2n',
+                time,
+                0.68
+              );
+            }
           }
           if (localTick % 2 === 0) {
             const noteRow = active.melody[melodyStep];
             if (noteRow !== null && noteRow !== undefined) {
               const pitch = scaleNotes[noteRow];
               if (pitch) {
-                rig.triggerLead(pitch, '8n', time, 0.58);
+                rig.triggerLead(pitch, '8n', time, 0.58, active.leadTimbre ?? 'supersaw');
               }
             }
           }
@@ -1564,10 +1853,118 @@ export async function previewDrumHit(
   }, 800);
 }
 
-export async function previewMelodyNote(pitch: string): Promise<void> {
+export async function previewMelodyNote(
+  pitch: string,
+  timbre: LeadTimbreId = 'supersaw'
+): Promise<void> {
   // Skip one-shot audition if main sequence is already running to keep mix clean
   if (activeMode !== 'idle') return;
   const masterIn = await audioEngine.ensureStarted();
+  const bus = new Tone.Gain(0.9).connect(masterIn);
+  const disposables: DisposableLike[] = [];
+  const now = Tone.now() + 0.01;
+
+  if (timbre === 'pluck') {
+    const rev = new Tone.Reverb({ decay: 1.6, wet: 0.24 }).connect(bus);
+    const delay = new Tone.PingPongDelay({ delayTime: '8n.', feedback: 0.2, wet: 0.2 }).connect(rev);
+    const pluck = new Tone.MonoSynth({
+      oscillator: { type: 'fatsawtooth', count: 3, spread: 22 },
+      filter: { type: 'lowpass', Q: 2.1, rolloff: -12 },
+      filterEnvelope: {
+        attack: 0.002,
+        decay: 0.15,
+        sustain: 0.04,
+        release: 0.16,
+        baseFrequency: 240,
+        octaves: 3.9,
+      },
+      envelope: { attack: 0.002, decay: 0.18, sustain: 0.03, release: 0.15 },
+      volume: -8,
+    }).connect(delay);
+    disposables.push(rev, delay, pluck);
+    pluck.triggerAttackRelease(pitch, '16n', now, 0.88);
+    window.setTimeout(() => {
+      fadeOutAndDisposeSession(bus, disposables, 0.04);
+    }, 950);
+    return;
+  }
+
+  if (timbre === 'vocal') {
+    const rev = new Tone.Reverb({ decay: 2.0, wet: 0.32 }).connect(bus);
+    const presence = new Tone.EQ3({
+      low: -2,
+      mid: 2.5,
+      high: 3.2,
+      lowFrequency: 350,
+      highFrequency: 2800,
+    }).connect(rev);
+    const hp = new Tone.Filter({ type: 'highpass', frequency: 240, rolloff: -12 }).connect(presence);
+    disposables.push(rev, presence, hp);
+
+    const sampler = await loadSamplerSafe({
+      folder: 'vocal',
+      urls: SAMPLE_PACK_MANIFEST.vocal,
+      attack: 0.008,
+      release: 0.16,
+      volume: -4,
+      timeoutMs: 1200,
+    });
+    const triggerAt = Tone.now() + 0.01;
+    if (sampler) {
+      sampler.connect(hp);
+      disposables.push(sampler);
+      sampler.triggerAttackRelease(pitch, '8n', triggerAt, 0.9);
+    } else {
+      const formant = new Tone.Filter({ type: 'bandpass', frequency: 1450, Q: 2.1 }).connect(hp);
+      const synth = new Tone.Synth({
+        oscillator: { type: 'fatsawtooth', count: 3, spread: 18 },
+        envelope: { attack: 0.01, decay: 0.14, sustain: 0.48, release: 0.14 },
+        volume: -10,
+      }).connect(formant);
+      disposables.push(formant, synth);
+      synth.triggerAttackRelease(pitch, '8n', triggerAt, 0.85);
+    }
+    window.setTimeout(() => {
+      fadeOutAndDisposeSession(bus, disposables, 0.04);
+    }, 950);
+    return;
+  }
+
+  if (timbre === 'piano') {
+    const rev = new Tone.Reverb({ decay: 2.6, wet: 0.42 }).connect(bus);
+    const lp = new Tone.Filter({ type: 'lowpass', frequency: 3200, rolloff: -12 }).connect(rev);
+    disposables.push(rev, lp);
+
+    const sampler = await loadSamplerSafe({
+      folder: 'piano',
+      urls: SAMPLE_PACK_MANIFEST.piano,
+      attack: 0.005,
+      release: 1.5,
+      volume: -5,
+      timeoutMs: 1200,
+    });
+    const triggerAt = Tone.now() + 0.01;
+    if (sampler) {
+      sampler.connect(lp);
+      disposables.push(sampler);
+      sampler.triggerAttackRelease(pitch, '4n', triggerAt, 0.82);
+    } else {
+      const fm = new Tone.FMSynth({
+        harmonicity: 2,
+        modulationIndex: 3.2,
+        oscillator: { type: 'sine' },
+        envelope: { attack: 0.005, decay: 1.0, sustain: 0.12, release: 1.2 },
+        volume: -9,
+      }).connect(lp);
+      disposables.push(fm);
+      fm.triggerAttackRelease(pitch, '4n', triggerAt, 0.82);
+    }
+    window.setTimeout(() => {
+      fadeOutAndDisposeSession(bus, disposables, 0.05);
+    }, 1150);
+    return;
+  }
+
   const sampler = await loadSamplerSafe({
     folder: 'supersaw',
     urls: SAMPLE_PACK_MANIFEST.supersaw,
@@ -1577,15 +1974,14 @@ export async function previewMelodyNote(pitch: string): Promise<void> {
     timeoutMs: 1200,
   });
 
-  const bus = new Tone.Gain(0.9).connect(masterIn);
   const lp = new Tone.Filter({ type: 'lowpass', frequency: 6200, rolloff: -12 }).connect(bus);
-  const disposables: DisposableLike[] = [lp];
-  const now = Tone.now() + 0.01;
+  disposables.push(lp);
+  const triggerAt = Tone.now() + 0.01;
 
   if (sampler) {
     sampler.connect(lp);
     disposables.push(sampler);
-    sampler.triggerAttackRelease(pitch, '8n.', now, 0.85);
+    sampler.triggerAttackRelease(pitch, '8n.', triggerAt, 0.85);
   } else {
     const synth = new Tone.Synth({
       oscillator: { type: 'fatsawtooth', count: 3, spread: 30 },
@@ -1593,7 +1989,7 @@ export async function previewMelodyNote(pitch: string): Promise<void> {
       volume: -11,
     }).connect(lp);
     disposables.push(synth);
-    synth.triggerAttackRelease(pitch, '8n', now, 0.82);
+    synth.triggerAttackRelease(pitch, '8n', triggerAt, 0.82);
   }
 
   window.setTimeout(() => {
@@ -1606,15 +2002,28 @@ export async function previewChordVoicing(chordName: string): Promise<void> {
   const voicing = CHORD_VOICINGS[chordName];
   if (!voicing) return;
 
+  stopHarmonyPreview();
+  const token = harmonyPreviewToken;
+
   const masterIn = await audioEngine.ensureStarted();
+  if (token !== harmonyPreviewToken || activeMode !== 'idle') return;
+
   const padSampler = await loadSamplerSafe({
     folder: 'pad',
     urls: SAMPLE_PACK_MANIFEST.pad,
-    attack: 0.018,
-    release: 0.38,
+    attack: 0.015,
+    release: 0.34,
     volume: -9,
     timeoutMs: 1200,
   });
+  if (token !== harmonyPreviewToken || activeMode !== 'idle') {
+    try {
+      padSampler?.dispose();
+    } catch {
+      // ignore
+    }
+    return;
+  }
 
   const bus = new Tone.Gain(0.9).connect(masterIn);
   const padLp = new Tone.Filter({ type: 'lowpass', frequency: 2800, rolloff: -12 }).connect(bus);
@@ -1660,9 +2069,20 @@ export async function previewChordVoicing(chordName: string): Promise<void> {
   subBass.triggerAttackRelease(subNote, '4n.', now, 0.82);
   midBass.triggerAttackRelease(midNote, '4n.', now, 0.78);
 
-  window.setTimeout(() => {
-    fadeOutAndDisposeSession(bus, disposables, 0.05);
-  }, 1250);
+  let cleaned = false;
+  const cleanup = (fadeSec: number) => {
+    if (cleaned) return;
+    cleaned = true;
+    window.clearTimeout(timerId);
+    if (activeHarmonyPreviewStop === stopNow) {
+      activeHarmonyPreviewStop = null;
+    }
+    fadeOutAndDisposeSession(bus, disposables, fadeSec);
+  };
+  const stopNow = () => cleanup(0.03);
+  activeHarmonyPreviewStop = stopNow;
+
+  const timerId = window.setTimeout(() => cleanup(0.05), 1150);
 }
 
 // ---- Step 3 Interactive Audition Previews (Chord Progression / Bass Pattern / Pad Style) ----

@@ -4,7 +4,7 @@ export const GENRES: GenreTheme[] = [
   {
     id: 'cold-epic',
     name: '冷冽史诗燃',
-    englishName: 'Cold Epic Electro',
+    englishName: 'Melodic Electro House',
     emotionLabel: '史诗燃',
     colorName: '冰川青',
     accentHex: '#38BDF8',
@@ -98,7 +98,7 @@ export const GENRES: GenreTheme[] = [
   {
     id: 'anime-sprint',
     name: '动漫/游戏冲刺燃',
-    englishName: 'Arcade & Glitch Melodic EDM',
+    englishName: 'Melodic House / Glitch Hop',
     emotionLabel: '冲刺燃',
     colorName: '电光蓝',
     accentHex: '#3B82F6',

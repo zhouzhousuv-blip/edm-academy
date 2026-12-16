@@ -177,7 +177,7 @@ export const DrumSequencerStep: React.FC<DrumSequencerStepProps> = ({
 
       {/* 5 x 16 Drum Step Grid (Sticky Compact Left Labels on Narrow Mobile) */}
       <div className="overflow-x-auto pb-1 -mx-1 px-1">
-        <div className="min-w-[560px] rounded-2xl bg-[#0F1115] border border-white/[0.06] p-3 space-y-2">
+        <div className="min-w-[760px] rounded-2xl bg-[#0F1115] border border-white/[0.06] p-3 space-y-2">
           {/* Step Number Row (1–16, downbeats 1/5/9/13 bold, no dots or playback highlight) */}
           <div className="grid grid-cols-[72px_1fr] sm:grid-cols-[80px_1fr] gap-2 items-center">
             <div className="sticky left-0 z-20 bg-[#0F1115] pl-2.5 text-[10px] text-[#7C8596] text-left select-none">
@@ -216,13 +216,13 @@ export const DrumSequencerStep: React.FC<DrumSequencerStepProps> = ({
                 key={track.id}
                 className="group/row grid grid-cols-[72px_1fr] sm:grid-cols-[80px_1fr] gap-2 items-center"
               >
-                {/* Left Audition Drum Button: Borderless, transparent, left-aligned with 2.5px track color bar */}
-                <div className="sticky left-0 z-20 bg-[#0F1115]">
+                {/* Left Audition Drum Button: Borderless, transparent, left-aligned with 3px track color bar */}
+                <div className="sticky left-0 z-20 bg-[#0F1115] self-stretch flex items-center">
                   <button
                     type="button"
                     onClick={() => handleAuditionDrum(track.id)}
                     title={`点击单独试听 ${track.label} (${track.english})`}
-                    className="w-full h-11 pl-0.5 pr-0.5 rounded-lg flex items-center gap-2 text-left theme-transition cursor-pointer"
+                    className="w-full h-full min-h-[36px] pl-0.5 pr-0.5 rounded-lg flex items-center gap-2 text-left theme-transition cursor-pointer"
                   >
                     <span
                       className={`w-[3px] h-7 rounded-full shrink-0 transition-transform duration-150 ${theme.bar} ${
@@ -264,7 +264,7 @@ export const DrumSequencerStep: React.FC<DrumSequencerStepProps> = ({
                             aria-label={`${track.label} 第 ${col + 1} 格${active ? '（已点亮）' : ''}`}
                             aria-pressed={active}
                             onClick={() => handleCellClick(track.id, col, active)}
-                            className={`h-11 rounded-lg border cursor-pointer ${
+                            className={`w-full aspect-square rounded-lg border cursor-pointer ${
                               isCurrentCol
                                 ? 'transition-none'
                                 : 'transition-[background-color,border-color,box-shadow] duration-150 ease-out'

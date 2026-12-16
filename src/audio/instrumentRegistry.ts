@@ -1,12 +1,17 @@
 import { InstrumentId } from '../types/edm';
 import { acousticGuitarPlugin } from './instruments/acousticGuitar';
+import { clapSnarePlugin } from './instruments/clapSnare';
+import { hiHatPlugin } from './instruments/hiHat';
 import { kickSubPlugin } from './instruments/kickSub';
 import { orchestralStringsPlugin } from './instruments/orchestralStrings';
 import { pluckSynthPlugin } from './instruments/pluckSynth';
 import { reverbPianoPlugin } from './instruments/reverbPiano';
 import { riserSnarePlugin } from './instruments/riserSnare';
 import { supersawSynthPlugin } from './instruments/supersawSynth';
+import { synthBassPlugin } from './instruments/synthBass';
+import { synthPadPlugin } from './instruments/synthPad';
 import { InstrumentPlugin, InstrumentTuningParams } from './instruments/types';
+import { vocalChopsPlugin } from './instruments/vocalChops';
 
 /**
  * Unified Plugin Registry for all Encyclopedia Instruments.
@@ -18,8 +23,13 @@ export const INSTRUMENT_PLUGINS: InstrumentPlugin[] = [
   acousticGuitarPlugin,
   supersawSynthPlugin,
   pluckSynthPlugin,
+  synthPadPlugin,
+  synthBassPlugin,
   kickSubPlugin,
+  hiHatPlugin,
+  clapSnarePlugin,
   orchestralStringsPlugin,
+  vocalChopsPlugin,
   riserSnarePlugin,
 ];
 

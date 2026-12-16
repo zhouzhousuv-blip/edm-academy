@@ -98,9 +98,10 @@ export const SoundTuningDrawer: React.FC<SoundTuningDrawerProps> = ({
   if (!isOpen) return null;
 
   const isKickSub = targetInstrumentId === 'kick-sub';
-  const cutoffMin = isKickSub ? 90 : 300;
-  const cutoffMax = isKickSub ? 1600 : 12000;
-  const cutoffStep = isKickSub ? 10 : 50;
+  const isSynthBass = targetInstrumentId === 'synth-bass';
+  const cutoffMin = isKickSub ? 90 : isSynthBass ? 160 : 300;
+  const cutoffMax = isKickSub ? 1600 : isSynthBass ? 4800 : 12000;
+  const cutoffStep = isKickSub ? 10 : isSynthBass ? 20 : 50;
 
   return (
     <aside

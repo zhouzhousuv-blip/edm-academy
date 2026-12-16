@@ -1,12 +1,18 @@
-import React, { useState } from 'react';
-import { ChevronDown, Pause, Play } from 'lucide-react';
+import React from 'react';
+import { Pause, Play } from 'lucide-react';
 import { previewChordVoicing, previewMelodyNote } from '../../audio/labEngine';
-import { GENRE_PRESETS, LabGenreKey } from '../../data/labPresets';
+import {
+  GENRE_PRESETS,
+  LabGenreKey,
+  LEAD_TIMBRE_OPTIONS,
+  LeadTimbreId,
+} from '../../data/labPresets';
 import { LabPresetSelect } from './LabPresetSelect';
 
 interface MelodyCollageStepProps {
   genreKey: LabGenreKey;
   melody: (number | null)[];
+  leadTimbre: LeadTimbreId;
   chords: [string, string, string, string];
   currentMelodyStep: number | null;
   currentChordIndex: number | null;
@@ -14,6 +20,7 @@ interface MelodyCollageStepProps {
   onToggleLoop: () => void;
   onToggleMelodyCell: (col: number, row: number) => void;
   onApplyMelodyPreset: (nextMelody: (number | null)[]) => void;
+  onChangeLeadTimbre: (nextTimbre: LeadTimbreId) => void;
   onChangeChord: (slotIndex: number, nextChord: string) => void;
 }
 
@@ -28,6 +35,7 @@ function isSameMelody(a: (number | null)[], b: (number | null)[]): boolean {
 export const MelodyCollageStep: React.FC<MelodyCollageStepProps> = ({
   genreKey,
   melody,
+  leadTimbre,
   chords,
   currentMelodyStep,
   currentChordIndex,
@@ -35,9 +43,9 @@ export const MelodyCollageStep: React.FC<MelodyCollageStepProps> = ({
   onToggleLoop,
   onToggleMelodyCell,
   onApplyMelodyPreset,
+  onChangeLeadTimbre,
   onChangeChord,
 }) => {
-  const [editingChordSlot, setEditingChordSlot] = useState<number | null>(null);
   const preset = GENRE_PRESETS[genreKey];
   const scaleNotes = preset.scaleNotes;
   const matchedMelodyPreset =
@@ -48,20 +56,33 @@ export const MelodyCollageStep: React.FC<MelodyCollageStepProps> = ({
     onToggleMelodyCell(col, row);
     if (!isTurningOff) {
       const pitch = scaleNotes[row];
-      if (pitch) void previewMelodyNote(pitch);
+      if (pitch) void previewMelodyNote(pitch, leadTimbre);
     }
   };
 
-  const handlePickChord = (slotIdx: number, chordName: string) => {
-    onChangeChord(slotIdx, chordName);
-    setEditingChordSlot(null);
-    void previewChordVoicing(chordName);
+  const handleSelectLeadTimbre = (id: string) => {
+    const nextTimbre = id as LeadTimbreId;
+    onChangeLeadTimbre(nextTimbre);
+    const firstLitRow = melody.find((r) => r !== null);
+    const previewPitch = scaleNotes[firstLitRow ?? 2] ?? scaleNotes[0];
+    if (previewPitch) {
+      void previewMelodyNote(previewPitch, nextTimbre);
+    }
+  };
+
+  const handleCycleChord = (slotIdx: number, currentChord: string) => {
+    const pool = preset.chordPool;
+    if (pool.length === 0) return;
+    const currentIdx = pool.indexOf(currentChord);
+    const nextChord = pool[(currentIdx + 1) % pool.length];
+    onChangeChord(slotIdx, nextChord);
+    void previewChordVoicing(nextChord);
   };
 
   return (
     <div className="space-y-3">
-      {/* Quick Melody Recipe Dropdown + Subtle Audition Trigger (Symmetrical with Step 1) */}
-      <div className="flex items-center justify-start gap-2">
+      {/* Quick Melody Recipe Dropdown + Lead Timbre Dropdown + Subtle Audition Trigger */}
+      <div className="flex flex-wrap items-center justify-start gap-2">
         <LabPresetSelect
           options={preset.melodyPresets}
           selectedId={matchedMelodyPreset?.id ?? null}
@@ -72,6 +93,15 @@ export const MelodyCollageStep: React.FC<MelodyCollageStepProps> = ({
             const target = preset.melodyPresets.find((mp) => mp.id === id);
             if (target) onApplyMelodyPreset([...target.melody]);
           }}
+        />
+
+        <LabPresetSelect
+          options={LEAD_TIMBRE_OPTIONS}
+          selectedId={leadTimbre}
+          customLabel="超锯齿"
+          ariaLabel="选择主音乐器音色"
+          align="left"
+          onSelect={handleSelectLeadTimbre}
         />
 
         <button
@@ -179,7 +209,7 @@ export const MelodyCollageStep: React.FC<MelodyCollageStepProps> = ({
             ))}
           </div>
 
-          {/* Aligned Bottom 4-Slot Chord Strip (1 Chord = 4 Melody Columns = Half Bar) */}
+          {/* Aligned Bottom 4-Slot Chord Strip (Click Directly to Cycle Safe Pool + Instant Audition) */}
           <div className="pt-2 border-t border-white/[0.06] grid grid-cols-[36px_1fr] sm:grid-cols-[44px_1fr] gap-2 items-center">
             <div className="sticky left-0 z-20 bg-[#0F1115] pl-1 h-10 flex items-center justify-start text-[11px] font-medium text-[#9AA3B2]">
               和弦
@@ -187,66 +217,25 @@ export const MelodyCollageStep: React.FC<MelodyCollageStepProps> = ({
             <div className="grid grid-cols-4 gap-2.5 sm:gap-3">
               {chords.map((chordName, slotIdx) => {
                 const isActiveSlot = currentChordIndex === slotIdx;
-                const isEditing = editingChordSlot === slotIdx;
 
                 return (
                   <button
                     key={slotIdx}
                     type="button"
-                    onClick={() =>
-                      setEditingChordSlot((prev) => (prev === slotIdx ? null : slotIdx))
-                    }
-                    className={`h-10 px-3 rounded-xl flex items-center justify-between gap-1.5 text-[13px] font-semibold cursor-pointer ${
-                      isEditing
-                        ? 'btn-studio-active'
-                        : isActiveSlot
-                          ? 'bg-[#10B981]/18 border border-[#10B981]/60 text-[#34D399] theme-transition'
-                          : 'btn-studio'
+                    aria-label={`第 ${slotIdx + 1} 格和弦 ${chordName}，点击直接切换下一个和弦`}
+                    onClick={() => handleCycleChord(slotIdx, chordName)}
+                    className={`h-10 px-3 rounded-xl flex items-center justify-center text-[13px] font-semibold cursor-pointer ${
+                      isActiveSlot
+                        ? 'bg-[#10B981]/18 border border-[#10B981]/60 text-[#34D399] theme-transition'
+                        : 'btn-studio'
                     }`}
                   >
                     <span className="tabular-nums">{chordName}</span>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-normal opacity-80">
-                      <span className="hidden sm:inline">换和弦</span>
-                      <ChevronDown
-                        className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                          isEditing ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </span>
                   </button>
                 );
               })}
             </div>
           </div>
-
-          {/* Inline Mini Chord Picker Bar (Appears right under the 4-slot bar when a slot is clicked) */}
-          {editingChordSlot !== null && (
-            <div className="grid grid-cols-[36px_1fr] sm:grid-cols-[44px_1fr] gap-2 items-center">
-              <div />
-              <div className="p-2.5 rounded-xl bg-[#171A21] border border-[#10B981]/35 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-[#9AA3B2]">
-                  替换第 {editingChordSlot + 1} 格和弦（安全池，切换后贝斯与垫音实时跟随）：
-                </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {preset.chordPool.map((poolChord) => {
-                    const isSelected = chords[editingChordSlot] === poolChord;
-                    return (
-                      <button
-                        key={poolChord}
-                        type="button"
-                        onClick={() => handlePickChord(editingChordSlot, poolChord)}
-                        className={`px-3 py-1 rounded-xl text-[12px] font-semibold cursor-pointer ${
-                          isSelected ? 'btn-studio-active' : 'btn-studio'
-                        }`}
-                      >
-                        {poolChord}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>

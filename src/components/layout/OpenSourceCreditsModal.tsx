@@ -178,7 +178,7 @@ export const OpenSourceCreditsModal: React.FC<OpenSourceCreditsModalProps> = ({
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-[14px] font-semibold text-[#E8ECF2]">
-                电子鼓组与上升扫频采样（互动实验室）
+                电子鼓组与上升扫频采样（互动实验室 / 乐器百科）
               </h3>
               <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#20242E] text-[#10B981]">
                 CC0 1.0
@@ -234,7 +234,7 @@ export const OpenSourceCreditsModal: React.FC<OpenSourceCreditsModalProps> = ({
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-[14px] font-semibold text-[#E8ECF2]">
-                电音合成器采样（Supersaw / Pad）
+                电音合成器与人声采样（Supersaw / Pad / Vocal Chops）
               </h3>
               <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#20242E] text-[#10B981]">
                 MIT / CC BY 3.0
@@ -258,7 +258,7 @@ export const OpenSourceCreditsModal: React.FC<OpenSourceCreditsModalProps> = ({
               </li>
               <li>
                 <span className="text-[#E8ECF2]/90">
-                  和弦垫（Pad · pad_3_polysynth）
+                  和弦垫（Pad · pad_3_polysynth）与人声切片（Vocal Chops · voice_oohs）
                 </span>
                 ：源自{' '}
                 <a
@@ -283,7 +283,7 @@ export const OpenSourceCreditsModal: React.FC<OpenSourceCreditsModalProps> = ({
               </li>
             </ul>
             <p className="text-[11px] text-[#7C8596]">
-              变更说明（CC BY 3.0）：Pad 素材仅精选 C3 / G3 / C4 / G4 四个跨八度单音，统一峰值响度至 -3 dB 并加尾端平滑淡出，以适配浏览器多音部实时演奏。
+              变更说明（CC BY 3.0）：Pad（C3 / G3 / C4 / G4）与 Vocal（C4 / G4 / C5 / G5）各精选 4 个跨八度单音，统一峰值响度、裁切时长并加平滑淡出，以适配浏览器多音部实时演奏。
             </p>
           </section>
         </div>

@@ -12,8 +12,13 @@ const VALID_INSTRUMENT_IDS: InstrumentId[] = [
   'acoustic-guitar',
   'supersaw-synth',
   'pluck-synth',
+  'synth-pad',
+  'synth-bass',
   'kick-sub',
+  'hi-hat',
+  'clap-snare',
   'orchestral-strings',
+  'vocal-chops',
   'riser-snare',
 ];
 
@@ -377,7 +382,7 @@ export async function runGeminiYoutubeAnalysis(
   "sunoStructureTags": "[Intro: ...]\\n\\n[Build-up: ...]\\n\\n[Drop: ...]\\n\\n[Breakdown: ...]\\n\\n[Final Drop: ...]\\n\\n[Outro: ...]"
 }
 要求：
-1. academyInstrumentIds 只能从以下 7 个值中按实际听到的挑选：reverb-piano, acoustic-guitar, supersaw-synth, pluck-synth, kick-sub, orchestral-strings, riser-snare。
+1. academyInstrumentIds 只能从以下 12 个值中按实际听到的挑选：reverb-piano, acoustic-guitar, supersaw-synth, pluck-synth, synth-pad, synth-bass, kick-sub, hi-hat, clap-snare, orchestral-strings, vocal-chops, riser-snare。
 2. frequencyBands 的 low + mid + high 之和必须等于 100。
 3. segments 必须按时间顺序完整覆盖整首歌（4 到 9 个关键段落），type 只能是 intro-breakdown / buildup / drop，energy 为 10–100 整数。
 4. studyMoments 必须给出 3 个具体到秒数的精华拉片点，startSec 与 timeRange 开头一致。

@@ -17,8 +17,13 @@ export type InstrumentId =
   | 'acoustic-guitar'
   | 'supersaw-synth'
   | 'pluck-synth'
+  | 'synth-pad'
+  | 'synth-bass'
   | 'kick-sub'
+  | 'hi-hat'
+  | 'clap-snare'
   | 'orchestral-strings'
+  | 'vocal-chops'
   | 'riser-snare';
 
 export type SectionTag = 'Intro 前奏' | 'Build-up 蓄力' | 'Drop 高潮' | 'Breakdown 间奏';

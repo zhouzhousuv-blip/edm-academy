@@ -134,15 +134,21 @@ export async function playInstrumentDemo(
     return;
   }
 
-  // Attach backing drums or silent sidechain clock so Sidechain Depth slider works live
+  // Attach backing drums or silent sidechain clock so Sidechain Depth slider works live.
+  // Drum-native instruments (kick-sub, hi-hat, clap-snare) handle their own complementary backing
+  // inside buildRig so their drums never double/phase against attachBackingDrums.
+  const hasCustomDrums =
+    instrumentId === 'kick-sub' ||
+    instrumentId === 'hi-hat' ||
+    instrumentId === 'clap-snare';
   const activeBeats = instrumentId === 'riser-snare' ? 15 : undefined;
-  if (withDrums && instrumentId !== 'kick-sub') {
+  if (withDrums && !hasCustomDrums) {
     const drumNodes = attachBackingDrums(sessionBus, sidechainBus, {
       activeBeats,
     });
     disposables.push(...drumNodes);
-  } else if (instrumentId !== 'kick-sub') {
-    // Silent beat clock drives sidechain pumping natively for Supersaw and whenever user raises Sidechain slider
+  } else if (!hasCustomDrums || !withDrums) {
+    // Silent beat clock drives sidechain pumping natively for Supersaw/Synth Bass and whenever user raises Sidechain slider
     const scClock = attachSidechainClock(sidechainBus, activeBeats);
     disposables.push(scClock);
   }

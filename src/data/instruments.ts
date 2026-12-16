@@ -112,6 +112,66 @@ export const INSTRUMENTS: InstrumentCardData[] = [
     promptKeyword: 'crisp bouncy melodic pluck synth',
   },
   {
+    id: 'synth-pad',
+    name: '氛围和弦垫',
+    englishName: 'Synth Pad',
+    persona: '空间空气感地毯',
+    shortDesc: '像一层温暖发光的云雾铺满背景，把所有零散音色粘成一片星空。',
+    sections: ['Intro 前奏', 'Breakdown 间奏', 'Drop 高潮'],
+    roleAnalysis:
+      '电音合成器最核心的“三大件”就是 Lead（主音）、Bass（贝斯）和 Pad（和弦垫）。Pad 通常起音柔和、延音绵长，不抢旋律风头，却像隐形胶水一样填满左右声道空隙——关掉它，整首歌瞬间变干瘪；打开它，画面立刻变深邃开阔。',
+    listeningTip: '注意听旋律背后那层持续绵延、几乎听不出音头颗粒的“雾状和声墙”，它随着和弦缓缓流动。',
+    examples: [
+      {
+        artist: 'Alan Walker',
+        track: '《Alone》',
+        moment: '0:00–0:32 宽广冷冽的电子氛围垫铺底，瞬间撑开巨大夜空感',
+      },
+      {
+        artist: 'Illenium',
+        track: '《Fractures》',
+        moment: '间奏与副歌背景里持续呼吸起伏的温暖电子和弦垫',
+      },
+      {
+        artist: 'Kygo',
+        track: '《Stole the Show》',
+        moment: '副歌背后轻盈空气感的暖垫，把热带拨弦托得格外通透',
+      },
+    ],
+    accentColor: '#818CF8',
+    promptKeyword: 'lush wide atmospheric warm synth pad',
+  },
+  {
+    id: 'synth-bass',
+    name: '合成贝斯',
+    englishName: 'Synth Bass',
+    persona: '律动与抓耳低音线',
+    shortDesc: '比超低音更有颗粒和锯齿质感，哪怕手机外放也能听清的弹性低音。',
+    sections: ['Drop 高潮', 'Build-up 蓄力'],
+    roleAnalysis:
+      '如果说 Sub Bass 是“靠胸腔感受的地震”，那 Synth Bass（如 Saw Bass、Reese Bass、Pluck Bass）就是“用耳朵听见的低音律动”。制作人用带丰富泛音的锯齿波叠加低通滤波，配合八分音符冲刺或反拍弹跳，在 100–450Hz 撑起整段副歌的推进力。',
+    listeningTip: '跟着底鼓的缝隙去听那条“嗡—嗡—哒嗡”上下跳动的低音旋律线，它会带着你忍不住点脚。',
+    examples: [
+      {
+        artist: 'Avicii',
+        track: '《Levels》',
+        moment: '1:00 Drop 爆发处紧咬底鼓的反拍弹跳合成贝斯，推动力拉满',
+      },
+      {
+        artist: 'Martin Garrix',
+        track: '《High On Life》',
+        moment: '副歌底层厚实带锯齿泛音的冲刺贝斯线，撑起万人合唱气场',
+      },
+      {
+        artist: 'TheFatRat',
+        track: '《Unity》',
+        moment: '0:30 清晰跳跃的颗粒感合成贝斯，像游戏引擎一样一路推着走',
+      },
+    ],
+    accentColor: '#FB923C',
+    promptKeyword: 'driving punchy melodic saw synth bassline',
+  },
+  {
     id: 'kick-sub',
     name: '四四拍底鼓与超低音',
     englishName: 'Kick & Sub Bass',
@@ -135,6 +195,56 @@ export const INSTRUMENTS: InstrumentCardData[] = [
     ],
     accentColor: '#EF4444',
     promptKeyword: 'punchy four-on-the-floor kick and deep warm sub bass',
+  },
+  {
+    id: 'hi-hat',
+    name: '电子踩镲',
+    englishName: 'Closed & Open Hi-Hat',
+    persona: '高频速度发动机',
+    shortDesc: '短促的“滋滋”和敞开的“嚓——”，一加上整首歌速度感瞬间翻倍。',
+    sections: ['Drop 高潮', 'Build-up 蓄力'],
+    roleAnalysis:
+      '底鼓负责稳住重拍，而真正让电音“跑起来、变丝滑、有律动摇摆感”的幕后功臣其实是踩镲！闭镲（Closed Hat）用细密 8/16 分音符织出速度纹理，开镲（Open Hat）精准卡在底鼓中间的反拍“咚-嚓-咚-嚓”，听感立刻轻盈带飞。',
+    listeningTip: '把注意力放到声音最上方的金属亮色高频：短促清脆的是闭镲，带一点拉长空气尾巴的是开镲。',
+    examples: [
+      {
+        artist: 'Avicii',
+        track: '《Wake Me Up》',
+        moment: 'Drop 进入后反拍清脆的“嚓—嚓—”开镲，瞬间点燃舞池摇摆感',
+      },
+      {
+        artist: 'Tobu',
+        track: '《Candyland》',
+        moment: '高速细密的十六分闭镲滚奏，给轻快旋律加上源源不断的冲刺油门',
+      },
+    ],
+    accentColor: '#22D3EE',
+    promptKeyword: 'crisp 16th-note closed hi-hats and shimmering offbeat open hats',
+  },
+  {
+    id: 'clap-snare',
+    name: '拍手与电子军鼓',
+    englishName: 'Clap & Snare',
+    persona: '反拍律动爆点',
+    shortDesc: '稳稳砸在每一小节第 2、4 拍，像全场观众齐声拍手把气氛顶上去。',
+    sections: ['Drop 高潮', 'Build-up 蓄力'],
+    roleAnalysis:
+      '如果整首歌只有底鼓，会像单调的机器敲铁；在第 2、4 拍叠加清脆宽广的电子拍手（Clap）和扎实有力的电子军鼓（Snare），就形成了经典的“咚—啪—咚—啪”推拉呼吸感。制作人常把拍手稍微拉宽立体声，让副歌像置身万人现场。',
+    listeningTip: '数着“1、2、3、4”听第 2 和第 4 拍那声干脆炸开的“啪！”，留意它往往带有一丝清脆的房间空气回响。',
+    examples: [
+      {
+        artist: 'Alan Walker',
+        track: '《Fade》',
+        moment: 'Drop 里每小节第 2、4 拍清脆宽广的叠层拍手，干净利落极抓耳',
+      },
+      {
+        artist: 'Illenium',
+        track: '《Good Things Fall Apart》',
+        moment: '半拍节奏里落在第 3 拍的超厚重电子军鼓与拍手叠击，情绪核爆感十足',
+      },
+    ],
+    accentColor: '#F43F5E',
+    promptKeyword: 'crisp layered stereo electronic clap and punchy backbeat snare',
   },
   {
     id: 'orchestral-strings',
@@ -165,6 +275,36 @@ export const INSTRUMENTS: InstrumentCardData[] = [
     ],
     accentColor: '#F472B6',
     promptKeyword: 'cinematic soaring orchestral string section',
+  },
+  {
+    id: 'vocal-chops',
+    name: '人声切片',
+    englishName: 'Vocal Chops',
+    persona: '洗脑“人味”钩子',
+    shortDesc: '把歌手的元音切碎重新调音高，把人声当合成器弹成魔性副歌旋律。',
+    sections: ['Drop 高潮', 'Intro 前奏'],
+    roleAnalysis:
+      '人耳天生对人声频段最敏感！制作人把录制好的“啊 / 哦 / 咿”元音切成 0.1–0.3 秒碎片，抹掉歌词含义，再重新移调排列、叠上乒乓延迟与宽混响。它既有电子舞曲的颗粒弹跳感，又自带无法替代的温度与洗脑 Hook。',
+    listeningTip: '别去听它在“唱什么词”，把它当成一件会跳跃的清亮乐器，感受短促切分与明亮回声交织的魔性抓耳感。',
+    examples: [
+      {
+        artist: 'Major Lazer & DJ Snake',
+        track: '《Lean On》',
+        moment: '0:48 副歌经典魔性“啊-哦-咿”人声切片，风靡全球的教科书范本',
+      },
+      {
+        artist: 'Kygo & Selena Gomez',
+        track: '《It Ain’t Me》',
+        moment: '副歌把女声切碎后与热带拨弦交织，清爽又治愈',
+      },
+      {
+        artist: 'Marshmello',
+        track: '《Alone》',
+        moment: '调高音调、俏皮跳跃的元音切片主旋律，一听就能跟着哼',
+      },
+    ],
+    accentColor: '#C084FC',
+    promptKeyword: 'catchy pitched melodic vocal chops with ping-pong delay',
   },
   {
     id: 'riser-snare',

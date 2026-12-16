@@ -462,5 +462,381 @@ export const InstrumentIllustration: React.FC<Props> = ({
           })}
         </svg>
       );
+
+    case 'synth-pad':
+      return (
+        <svg
+          viewBox="0 0 240 150"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className={className}
+          role="img"
+          aria-label="氛围和弦垫矢量插画"
+        >
+          <defs>
+            <radialGradient id="sp-glow" cx="50%" cy="48%" r="54%">
+              <stop offset="0%" stopColor="#818CF8" stopOpacity={isPlaying ? '0.42' : '0.24'} />
+              <stop offset="65%" stopColor="#6366F1" stopOpacity="0.1" />
+              <stop offset="100%" stopColor="#818CF8" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id="sp-wave-1" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#818CF8" stopOpacity="0.15" />
+              <stop offset="50%" stopColor="#A5B4FC" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="#818CF8" stopOpacity="0.15" />
+            </linearGradient>
+            <linearGradient id="sp-wave-2" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.1" />
+              <stop offset="50%" stopColor="#818CF8" stopOpacity="0.7" />
+              <stop offset="100%" stopColor="#C084FC" stopOpacity="0.1" />
+            </linearGradient>
+          </defs>
+          <rect x="0" y="0" width="240" height="150" rx="14" fill="#13161D" />
+          <ellipse cx="120" cy="72" rx="96" ry="52" fill="url(#sp-glow)" />
+
+          {/* Layered Atmospheric Aurora Swells */}
+          <path
+            d="M18 96 C54 58, 92 112, 130 68 C164 30, 194 78, 222 52"
+            stroke="url(#sp-wave-1)"
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+          <path
+            d="M18 106 C58 76, 98 118, 136 82 C170 50, 198 92, 222 68"
+            stroke="url(#sp-wave-2)"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M24 84 C62 46, 96 96, 132 54 C166 18, 194 62, 218 40"
+            stroke="#C7D2FE"
+            strokeOpacity={isPlaying ? '0.68' : '0.35'}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeDasharray="4 4"
+          />
+
+          {/* Soft Chord Pad Matrix Bar at Base */}
+          <rect x="44" y="106" width="152" height="24" rx="8" fill="#1B1F2B" stroke="#818CF8" strokeOpacity="0.35" strokeWidth="1.3" />
+          {[0, 1, 2, 3].map((i) => (
+            <rect
+              key={i}
+              x={52 + i * 36}
+              y="112"
+              width="28"
+              height="12"
+              rx="4"
+              fill="#818CF8"
+              fillOpacity={i === 1 || i === 2 ? (isPlaying ? '0.88' : '0.65') : '0.28'}
+            />
+          ))}
+
+          {/* Floating Shimmer Stars */}
+          <circle cx="72" cy="48" r="2.5" fill="#C7D2FE" />
+          <circle cx="152" cy="34" r="3" fill="#A5B4FC" />
+          <circle cx="188" cy="54" r="2" fill="#818CF8" />
+        </svg>
+      );
+
+    case 'synth-bass':
+      return (
+        <svg
+          viewBox="0 0 240 150"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className={className}
+          role="img"
+          aria-label="合成贝斯矢量插画"
+        >
+          <defs>
+            <radialGradient id="sb-glow" cx="50%" cy="55%" r="54%">
+              <stop offset="0%" stopColor="#FB923C" stopOpacity={isPlaying ? '0.36' : '0.2'} />
+              <stop offset="100%" stopColor="#FB923C" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id="sb-saw" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#F97316" />
+              <stop offset="50%" stopColor="#FDBA74" />
+              <stop offset="100%" stopColor="#FB923C" />
+            </linearGradient>
+          </defs>
+          <rect x="0" y="0" width="240" height="150" rx="14" fill="#13161D" />
+          <ellipse cx="120" cy="82" rx="92" ry="46" fill="url(#sb-glow)" />
+
+          {/* Deep Sub Sine Foundation */}
+          <path
+            d="M20 96 Q50 132, 80 96 T140 96 T200 96 L220 96"
+            stroke="#EA580C"
+            strokeOpacity="0.45"
+            strokeWidth="5"
+            strokeLinecap="round"
+          />
+
+          {/* Gritty Mid-Bass Harmonic Sawtooth Wave */}
+          <path
+            d="M22 86 L48 40 L48 86 L82 40 L82 86 L116 40 L116 86 L150 40 L150 86 L184 40 L184 86 L218 52"
+            stroke="url(#sb-saw)"
+            strokeWidth="2.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+
+          {/* Resonant Low-Pass Cutoff Curve Overlay */}
+          <path
+            d="M28 54 L144 54 C166 54, 174 36, 182 54 C190 72, 198 108, 216 116"
+            stroke="#FDE68A"
+            strokeOpacity={isPlaying ? '0.88' : '0.55'}
+            strokeWidth="1.8"
+            strokeDasharray="4 3"
+            strokeLinecap="round"
+          />
+          <circle cx="176" cy="46" r={isPlaying ? '6.5' : '4.5'} fill="#FB923C" fillOpacity="0.35" />
+          <circle cx="176" cy="46" r="3" fill="#FED7AA" />
+
+          {/* Bass Octave Punch Meter Dots */}
+          {[42, 74, 106, 138, 170, 202].map((x, idx) => (
+            <rect
+              key={x}
+              x={x - 10}
+              y={idx % 2 === 0 ? 114 : 120}
+              width="20"
+              height={idx % 2 === 0 ? 16 : 10}
+              rx="3"
+              fill="#FB923C"
+              fillOpacity={idx % 2 === 0 ? 0.85 : 0.42}
+            />
+          ))}
+        </svg>
+      );
+
+    case 'hi-hat':
+      return (
+        <svg
+          viewBox="0 0 240 150"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className={className}
+          role="img"
+          aria-label="电子踩镲矢量插画"
+        >
+          <defs>
+            <radialGradient id="hh-glow" cx="50%" cy="46%" r="52%">
+              <stop offset="0%" stopColor="#22D3EE" stopOpacity={isPlaying ? '0.38' : '0.2'} />
+              <stop offset="100%" stopColor="#22D3EE" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id="hh-metal" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#0891B2" />
+              <stop offset="50%" stopColor="#A5F3FC" />
+              <stop offset="100%" stopColor="#06B6D4" />
+            </linearGradient>
+          </defs>
+          <rect x="0" y="0" width="240" height="150" rx="14" fill="#13161D" />
+          <ellipse cx="120" cy="68" rx="90" ry="44" fill="url(#hh-glow)" />
+
+          {/* Hi-Hat Stand Center Rod */}
+          <line x1="120" y1="22" x2="120" y2="132" stroke="#475569" strokeWidth="3.2" strokeLinecap="round" />
+          <rect x="112" y="28" width="16" height="8" rx="3" fill="#22D3EE" fillOpacity="0.8" />
+
+          {/* Top Cymbal (Slightly Lifted Open Hat Gap) */}
+          <path
+            d="M44 62 Q120 34 196 62 Q120 72 44 62 Z"
+            fill="url(#hh-metal)"
+            fillOpacity="0.88"
+            stroke="#CFFAFE"
+            strokeWidth="1.2"
+          />
+          <ellipse cx="120" cy="48" rx="18" ry="6" fill="#ECFEFF" fillOpacity="0.55" />
+
+          {/* Bottom Cymbal */}
+          <path
+            d="M48 76 Q120 96 192 76 Q120 70 48 76 Z"
+            fill="#164E63"
+            stroke="#22D3EE"
+            strokeWidth="1.5"
+          />
+
+          {/* Metallic High-Frequency Shimmer Sparks */}
+          <line x1="36" y1="54" x2="24" y2="46" stroke="#67E8F9" strokeWidth="2" strokeLinecap="round" />
+          <line x1="34" y1="68" x2="20" y2="68" stroke="#22D3EE" strokeWidth="2" strokeLinecap="round" />
+          <line x1="204" y1="54" x2="216" y2="46" stroke="#67E8F9" strokeWidth="2" strokeLinecap="round" />
+          <line x1="206" y1="68" x2="220" y2="68" stroke="#22D3EE" strokeWidth="2" strokeLinecap="round" />
+
+          {/* 16th-Note Crisp Hi-Hat Tick Strip */}
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+            const isOffbeat = i % 2 === 1;
+            return (
+              <rect
+                key={i}
+                x={42 + i * 22}
+                y={isOffbeat ? 108 : 116}
+                width="10"
+                height={isOffbeat ? 20 : 12}
+                rx="3"
+                fill={isOffbeat ? '#67E8F9' : '#22D3EE'}
+                fillOpacity={isOffbeat ? (isPlaying ? 0.95 : 0.85) : 0.4}
+              />
+            );
+          })}
+        </svg>
+      );
+
+    case 'clap-snare':
+      return (
+        <svg
+          viewBox="0 0 240 150"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className={className}
+          role="img"
+          aria-label="拍手与电子军鼓矢量插画"
+        >
+          <defs>
+            <radialGradient id="cs-glow" cx="50%" cy="52%" r="52%">
+              <stop offset="0%" stopColor="#F43F5E" stopOpacity={isPlaying ? '0.4' : '0.22'} />
+              <stop offset="100%" stopColor="#F43F5E" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <rect x="0" y="0" width="240" height="150" rx="14" fill="#13161D" />
+          <ellipse cx="120" cy="76" rx="88" ry="48" fill="url(#cs-glow)" />
+
+          {/* Wide Stereo Clap Shockwave Arcs */}
+          <path
+            d="M44 46 C30 62, 30 92, 44 108"
+            stroke="#FB7185"
+            strokeOpacity={isPlaying ? '0.9' : '0.5'}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M28 36 C12 58, 12 96, 28 118"
+            stroke="#F43F5E"
+            strokeOpacity="0.35"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+          <path
+            d="M196 46 C210 62, 210 92, 196 108"
+            stroke="#FB7185"
+            strokeOpacity={isPlaying ? '0.9' : '0.5'}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M212 36 C228 58, 228 96, 212 118"
+            stroke="#F43F5E"
+            strokeOpacity="0.35"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+
+          {/* Electronic Snare Drum Shell & Glowing Top Head */}
+          <rect x="66" y="76" width="108" height="36" rx="12" fill="#231922" stroke="#F43F5E" strokeOpacity="0.55" strokeWidth="1.6" />
+          <ellipse cx="120" cy="76" rx="54" ry="18" fill="#1C2029" stroke="#FB7185" strokeWidth="2.2" />
+          <ellipse cx="120" cy="76" rx="34" ry="10" fill="#F43F5E" fillOpacity={isPlaying ? '0.45' : '0.25'} />
+
+          {/* Crisp Snare Transient Burst Rays */}
+          <line x1="120" y1="24" x2="120" y2="46" stroke="#FDA4AF" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="94" y1="32" x2="106" y2="50" stroke="#FB7185" strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="146" y1="32" x2="134" y2="50" stroke="#FB7185" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="120" cy="76" r="5" fill="#FFE4E6" />
+        </svg>
+      );
+
+    case 'vocal-chops':
+      return (
+        <svg
+          viewBox="0 0 240 150"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className={className}
+          role="img"
+          aria-label="人声切片矢量插画"
+        >
+          <defs>
+            <radialGradient id="vc-glow" cx="50%" cy="50%" r="54%">
+              <stop offset="0%" stopColor="#C084FC" stopOpacity={isPlaying ? '0.4' : '0.22'} />
+              <stop offset="100%" stopColor="#C084FC" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id="vc-slice" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#E9D5FF" />
+              <stop offset="100%" stopColor="#A855F7" />
+            </linearGradient>
+          </defs>
+          <rect x="0" y="0" width="240" height="150" rx="14" fill="#13161D" />
+          <ellipse cx="120" cy="75" rx="92" ry="48" fill="url(#vc-glow)" />
+
+          {/* Melodic Pitch-Shift Jump Arcs Linking Chopped Slices */}
+          <path
+            d="M44 58 Q66 26 88 46"
+            stroke="#E9D5FF"
+            strokeOpacity="0.7"
+            strokeWidth="1.6"
+            strokeDasharray="3 3"
+            strokeLinecap="round"
+          />
+          <path
+            d="M96 46 Q124 18 150 40"
+            stroke="#C084FC"
+            strokeOpacity="0.85"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+          <path
+            d="M158 40 Q180 28 198 56"
+            stroke="#E9D5FF"
+            strokeOpacity="0.65"
+            strokeWidth="1.6"
+            strokeDasharray="3 3"
+            strokeLinecap="round"
+          />
+
+          {/* 4 Chopped Vocal Waveform Cards at Different Pitch Heights */}
+          {[
+            { x: 26, y: 62, h: 48, bars: [12, 26, 34, 18] },
+            { x: 76, y: 48, h: 52, bars: [16, 36, 28, 14] },
+            { x: 126, y: 38, h: 56, bars: [20, 40, 32, 18] },
+            { x: 176, y: 56, h: 48, bars: [14, 30, 22, 12] },
+          ].map((slice, idx) => (
+            <g key={idx}>
+              <rect
+                x={slice.x}
+                y={slice.y}
+                width="38"
+                height={slice.h}
+                rx="8"
+                fill="#1E192B"
+                stroke="#C084FC"
+                strokeOpacity={idx === 2 ? (isPlaying ? '0.95' : '0.8') : '0.5'}
+                strokeWidth="1.5"
+              />
+              {slice.bars.map((bh, bIdx) => (
+                <rect
+                  key={bIdx}
+                  x={slice.x + 7 + bIdx * 7}
+                  y={slice.y + (slice.h - bh) / 2}
+                  width="4"
+                  height={bh}
+                  rx="2"
+                  fill="url(#vc-slice)"
+                  fillOpacity={0.65 + (bIdx % 2) * 0.3}
+                />
+              ))}
+            </g>
+          ))}
+
+          {/* Vertical Slice Cut Markers */}
+          {[70, 120, 170].map((cx) => (
+            <line
+              key={cx}
+              x1={cx}
+              y1="26"
+              x2={cx}
+              y2="126"
+              stroke="#F0ABFC"
+              strokeOpacity="0.38"
+              strokeWidth="1.2"
+              strokeDasharray="3 3"
+            />
+          ))}
+        </svg>
+      );
   }
 };
